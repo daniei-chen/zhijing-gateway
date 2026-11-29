@@ -1786,8 +1786,8 @@ func TestExtractSSEUsage(t *testing.T) {
 		{
 			// Anthropic message_start 把 usage 嵌套在 message.usage 下，
 			// 必须从这里提取输入侧字段（含 cache_read/cache_creation_input_tokens）。
-			name:     "message_start nested usage with input/cache tokens",
-			line:     `data: {"type":"message_start","message":{"id":"msg_01","usage":{"input_tokens":35576,"cache_creation_input_tokens":0,"cache_read_input_tokens":12000,"output_tokens":1}}}`,
+			name: "message_start nested usage with input/cache tokens",
+			line: `data: {"type":"message_start","message":{"id":"msg_01","usage":{"input_tokens":35576,"cache_creation_input_tokens":0,"cache_read_input_tokens":12000,"output_tokens":1}}}`,
 			// cache_creation_input_tokens 显式给 0 也算「出现」：它决定缓存创建费按聚合值
 			// 还是按明细拆分计费，不能与「字段缺失」混同。
 			expected: ClaudeUsage{InputTokens: 35576, OutputTokens: 1, CacheReadInputTokens: 12000, cacheCreationInputTokensPresent: true},
