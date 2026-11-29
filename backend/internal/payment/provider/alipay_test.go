@@ -5,7 +5,9 @@ package provider
 import (
 	"context"
 	"errors"
+	"net"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -476,6 +478,111 @@ func TestAlipayRefundRecordsOutRequestNoAsRefundID(t *testing.T) {
 		}
 		if !strings.HasPrefix(gotOutRequestNo, "sub2_7-refund-") || resp.RefundID != gotOutRequestNo {
 			t.Fatalf("RefundID = %q, out_request_no = %q", resp.RefundID, gotOutRequestNo)
+		}
+	}
+}
+
+// out_request_no 必须跨重试稳定：支付宝把相同的 out_request_no 视为同一次退款请求。
+// 如果重试生成新号，一次「网关已受理但返回错误」的重试会退两次钱。
+func TestAlipayRefundOutRequestNoStableAcrossRetries(t *testing.T) {
+	origRefund := alipayTradeRefund
+	t.Cleanup(func() { alipayTradeRefund = origRefund })
+
+	var outRequestNos []string
+	alipayTradeRefund = func(_ context.Context, _ *alipay.Client, param alipay.TradeRefund) (*alipay.TradeRefundRsp, error) {
+		outRequestNos = append(outRequestNos, param.OutRequestNo)
+		return &alipay.TradeRefundRsp{TradeNo: "2026101522001", FundChange: alipayFundChangeYes}, nil
+	}
+
+	provider := &Alipay{client: &alipay.Client{}}
+	req := payment.RefundRequest{OrderID: "sub2_7", Amount: "12.50", Reason: "r"}
+	for i := 0; i < 2; i++ {
+		if _, err := provider.Refund(context.Background(), req); err != nil {
+			t.Fatalf("Refund() error = %v", err)
+		}
+	}
+	if len(outRequestNos) != 2 {
+		t.Fatalf("got %d refund calls, want 2", len(outRequestNos))
+	}
+	if outRequestNos[0] != "sub2_7-refund-1250" {
+		t.Fatalf("out_request_no = %q, want sub2_7-refund-1250", outRequestNos[0])
+	}
+	if outRequestNos[0] != outRequestNos[1] {
+		t.Fatalf("out_request_no changed across retries: %q != %q", outRequestNos[0], outRequestNos[1])
+	}
+
+	// 同一订单的不同退款金额必须落到不同请求号，否则第二笔金额会被当成重复请求。
+	outRequestNos = nil
+	if _, err := provider.Refund(context.Background(), payment.RefundRequest{OrderID: "sub2_7", Amount: "3.00", Reason: "r"}); err != nil {
+		t.Fatalf("Refund() error = %v", err)
+	}
+	if outRequestNos[0] == "sub2_7-refund-1250" {
+		t.Fatalf("different amount reused the same out_request_no %q", outRequestNos[0])
+	}
+	// RefundID 仍满足 QueryRefund 的前缀契约，否则退款状态查不回来。
+	if !strings.HasPrefix(outRequestNos[0], "sub2_7-refund-") {
+		t.Fatalf("out_request_no %q lost the queryable prefix", outRequestNos[0])
+	}
+}
+
+// 超时重试不重复退款：第一次「支付宝已受理但客户端超时」，管理端重试同金额退款，
+// 支付宝按相同 out_request_no 幂等，只应产生一笔真实退款。
+func TestAlipayRefundTimeoutRetryRefundsOnce(t *testing.T) {
+	origRefund := alipayTradeRefund
+	t.Cleanup(func() { alipayTradeRefund = origRefund })
+
+	const refundCents = 1250
+	refundedCents := 0
+	seen := make(map[string]struct{})
+	var outRequestNos []string
+	alipayTradeRefund = func(_ context.Context, _ *alipay.Client, param alipay.TradeRefund) (*alipay.TradeRefundRsp, error) {
+		outRequestNos = append(outRequestNos, param.OutRequestNo)
+		if _, ok := seen[param.OutRequestNo]; !ok {
+			seen[param.OutRequestNo] = struct{}{}
+			refundedCents += refundCents
+		}
+		if len(outRequestNos) == 1 {
+			// 网关已经受理这笔退款，但响应在网络上丢了。
+			return nil, &net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}
+		}
+		return &alipay.TradeRefundRsp{TradeNo: "2026101522001", FundChange: alipayFundChangeYes}, nil
+	}
+
+	provider := &Alipay{client: &alipay.Client{}}
+	req := payment.RefundRequest{OrderID: "sub2_7", Amount: "12.50", Reason: "r"}
+
+	if _, err := provider.Refund(context.Background(), req); err == nil {
+		t.Fatal("first attempt must surface the ambiguous timeout error so the caller retries")
+	}
+	if refundedCents != refundCents {
+		t.Fatalf("after the timed-out attempt the money is already out: refunded=%d want=%d", refundedCents, refundCents)
+	}
+	if _, err := provider.Refund(context.Background(), req); err != nil {
+		t.Fatalf("retry Refund() error = %v", err)
+	}
+
+	if len(outRequestNos) != 2 {
+		t.Fatalf("got %d refund calls, want 2", len(outRequestNos))
+	}
+	if outRequestNos[0] != outRequestNos[1] {
+		t.Fatalf("retry minted a new out_request_no (%q != %q): that is a second refund", outRequestNos[0], outRequestNos[1])
+	}
+	if refundedCents != refundCents {
+		t.Fatalf("retry refunded %d cents in total, want %d (one refund only)", refundedCents, refundCents)
+	}
+}
+
+// 金额归一化：支付宝 out_request_no 后缀只保留数字，空金额退化为 0 而不是空串。
+func TestAlipayRefundRequestNoSuffix(t *testing.T) {
+	for _, tc := range []struct{ amount, want string }{
+		{"12.50", "1250"},
+		{" 100 ", "100"},
+		{"0.01", "001"},
+		{"", "0"},
+		{"  ", "0"},
+	} {
+		if got := alipayRefundRequestNoSuffix(tc.amount); got != tc.want {
+			t.Fatalf("alipayRefundRequestNoSuffix(%q) = %q, want %q", tc.amount, got, tc.want)
 		}
 	}
 }
