@@ -1362,30 +1362,27 @@ func applyCacheTTLOverride(usage *ClaudeUsage, target string) bool {
 // rewriteCacheCreationJSON 在 JSON usage 对象中重写 cache_creation 嵌套对象的 TTL 分类。
 // usageObj 是 usage JSON 对象（map[string]any）。
 func rewriteCacheCreationJSON(usageObj map[string]any, target string) bool {
-	ccObj, ok := usageObj["cache_creation"].(map[string]any)
-	if !ok {
-		return false
-	}
+	ccObj, _ := usageObj["cache_creation"].(map[string]any)
 	v5m, _ := parseSSEUsageInt(ccObj["ephemeral_5m_input_tokens"])
 	v1h, _ := parseSSEUsageInt(ccObj["ephemeral_1h_input_tokens"])
-	total := v5m + v1h
-	if total == 0 {
+	aggregate, present := parseSSEUsageInt(usageObj["cache_creation_input_tokens"])
+	// 与 applyCacheTTLOverride 共用同一套「聚合值为准」的口径：JSON 改写不能自己
+	// 再算一遍明细之和，否则客户端看到的 usage 与计费口径会分叉。
+	usage := ClaudeUsage{
+		CacheCreationInputTokens:        aggregate,
+		cacheCreationInputTokensPresent: present,
+		CacheCreation5mTokens:           v5m,
+		CacheCreation1hTokens:           v1h,
+	}
+	if !applyCacheTTLOverride(&usage, target) {
 		return false
 	}
-	switch target {
-	case "1h":
-		if v1h == total {
-			return false
-		}
-		ccObj["ephemeral_1h_input_tokens"] = float64(total)
-		ccObj["ephemeral_5m_input_tokens"] = float64(0)
-	default: // "5m"
-		if v5m == total {
-			return false
-		}
-		ccObj["ephemeral_5m_input_tokens"] = float64(total)
-		ccObj["ephemeral_1h_input_tokens"] = float64(0)
+	if ccObj == nil {
+		ccObj = make(map[string]any)
+		usageObj["cache_creation"] = ccObj
 	}
+	ccObj["ephemeral_5m_input_tokens"] = float64(usage.CacheCreation5mTokens)
+	ccObj["ephemeral_1h_input_tokens"] = float64(usage.CacheCreation1hTokens)
 	return true
 }
 
