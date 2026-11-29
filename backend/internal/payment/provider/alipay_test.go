@@ -557,6 +557,10 @@ func TestAlipayRefundTimeoutRetryRefundsOnce(t *testing.T) {
 	if refundedCents != refundCents {
 		t.Fatalf("after the timed-out attempt the money is already out: refunded=%d want=%d", refundedCents, refundCents)
 	}
+	// 让两次尝试必定落在不同的时钟刻度上：若实现仍按时间戳生成请求号，这两次
+	// 就会得到不同的 out_request_no，下面的相等断言与总额断言都会红；否则
+	// 粗粒度时钟可能让两次调用撞进同一纳秒刻度，把 bug 藏起来。
+	time.Sleep(20 * time.Millisecond)
 	if _, err := provider.Refund(context.Background(), req); err != nil {
 		t.Fatalf("retry Refund() error = %v", err)
 	}
