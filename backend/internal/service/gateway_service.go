@@ -604,6 +604,10 @@ type ClaudeUsage struct {
 	CacheCreation5mTokens    int // 5分钟缓存创建token（来自嵌套 cache_creation 对象）
 	CacheCreation1hTokens    int // 1小时缓存创建token（来自嵌套 cache_creation 对象）
 	ImageOutputTokens        int `json:"image_output_tokens,omitempty"`
+
+	// cacheCreationInputTokensPresent 表示上游显式返回了 cache_creation_input_tokens
+	// （含显式 0）。为 true 时聚合值是权威值：TTL 覆盖按它归类，显式 0 抑制 TTL 计费。
+	cacheCreationInputTokensPresent bool
 }
 
 // ForwardResult 转发结果
