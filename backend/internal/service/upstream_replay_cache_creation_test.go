@@ -152,3 +152,57 @@ func TestApplyCacheTTLOverride_PrefersExplicitAggregate(t *testing.T) {
 		})
 	}
 }
+
+// 不变量（比具体数字更防回归）：
+//   - 无明细 ≡ 明细全在 5m
+//   - 部分明细的费用不得低于「无明细」（任何回到 $0 的实现都会踩这条）
+//   - 明细超过聚合时按比例归一，总量恒等于聚合
+//   - 负明细被钳到 0，不产生负费用
+func TestCacheCreationCost_Invariants(t *testing.T) {
+	bs := newCacheCreationTestBilling()
+	pricing := breakdownPricing()
+
+	for _, n := range []int{1, 40, 100, 1000} {
+		noDetail := bs.computeCacheCreationCost(pricing, UsageTokens{CacheCreationTokens: n}, test5mPrice, 1)
+		all5m := bs.computeCacheCreationCost(pricing, UsageTokens{CacheCreationTokens: n, CacheCreation5mTokens: n}, test5mPrice, 1)
+		require.InDelta(t, noDetail, all5m, 1e-12, "n=%d 无明细必须等价于全 5m", n)
+
+		partial := bs.computeCacheCreationCost(pricing, UsageTokens{CacheCreationTokens: n, CacheCreation5mTokens: n / 2}, test5mPrice, 1)
+		require.GreaterOrEqual(t, partial, noDetail, "n=%d 部分明细不得低于无明细", n)
+	}
+
+	oversized := UsageTokens{CacheCreationTokens: 120, CacheCreation5mTokens: 80, CacheCreation1hTokens: 160}
+	require.InDelta(t, 40*test5mPrice+80*test1hPrice,
+		bs.computeCacheCreationCost(pricing, oversized, test5mPrice, 1), 1e-12)
+
+	negative := UsageTokens{CacheCreationTokens: 100, CacheCreation5mTokens: -5}
+	require.InDelta(t, 100*test5mPrice, bs.computeCacheCreationCost(pricing, negative, test5mPrice, 1), 1e-12)
+}
+
+// 两个收费点必须是同一套算法：computeCacheCreationCost（成交价）与
+// calculateTokenStatsCost（账号统计成本）。共用 allocateCacheCreationBillingTokens；
+// 谁再复制一份算法，这条立刻红。
+func TestCacheCreationBillingSitesAgree(t *testing.T) {
+	bs := newCacheCreationTestBilling()
+	pricing := breakdownPricing()
+	channelPricing := &ChannelModelPricing{
+		CacheWritePrice:   floatPtr(test5mPrice),
+		CacheWrite1hPrice: floatPtr(test1hPrice),
+	}
+
+	inputs := []UsageTokens{
+		{CacheCreationTokens: 100},
+		{CacheCreationTokens: 100, CacheCreation5mTokens: 40},
+		{CacheCreationTokens: 100, CacheCreation1hTokens: 60},
+		{CacheCreationTokens: 100, CacheCreation5mTokens: 40, CacheCreation1hTokens: 30},
+		{CacheCreationTokens: 120, CacheCreation5mTokens: 80, CacheCreation1hTokens: 160},
+		{CacheCreationTokens: 100, CacheCreation5mTokens: -5},
+		{CacheCreation5mTokens: 40},
+	}
+	for i, tokens := range inputs {
+		want := bs.computeCacheCreationCost(pricing, tokens, test5mPrice, 1)
+		total := calculateTokenStatsCost(channelPricing, tokens)
+		require.NotNil(t, total, "case %d", i)
+		require.InDelta(t, want, *total, 1e-12, "case %d: 两处收费点必须同值", i)
+	}
+}
