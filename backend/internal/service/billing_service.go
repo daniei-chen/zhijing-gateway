@@ -147,45 +147,21 @@ func usePriorityServiceTierPricing(serviceTier string, pricing *ModelPricing) bo
 		pricing.CacheCreationPricePerTokenPriority > 0 || pricing.CacheReadPricePerTokenPriority > 0
 }
 
+// serviceTierCostMultiplier 返回档位的通用兜底倍率。
+// Ultra Fast 一档 6x 是**我们自己的定价决定**：上游对 gpt-6.2 族在
+// 2027-03-01T08:00:00Z 之前有 3x 促销，我们不跟——所有模型、所有时点一律 6x。
+// 需要按模型改价时走 ModelPricing.UltrafastMultiplier（见
+// configuredServiceTierMultiplier），不要在这里加模型或日期分支。
 func serviceTierCostMultiplier(serviceTier string) float64 {
 	switch normalizeBillingServiceTier(serviceTier) {
-	case "priority", "fast", OpenAIFastTierUltrafast:
+	case "priority", "fast":
 		return 2.0
+	case OpenAIFastTierUltrafast:
+		return 6.0
 	case "flex":
 		return 0.5
 	default:
 		return 1.0
-	}
-}
-
-// openAIGPT62UltrafastPromoCutoff 是 GPT-6.2 家族 Ultra Fast 从 3x 促销窗回到目录
-// 6x 的时刻（与上游 openAIUltrafastMultiplier 的促销窗终点一致）。
-var openAIGPT62UltrafastPromoCutoff = time.Date(2027, 3, 1, 8, 0, 0, 0, time.UTC)
-
-// openAIUltrafastBillingMultiplierAt 返回模型在计费时点的 Ultra Fast 目录倍率。
-// 与上游 openAIUltrafastMultiplier 同源：只有上游目录声明支持 Ultra Fast 的模型
-// （gpt-6 / gpt-6-astra、gpt-6.1-sol、gpt-6.2-sol、gpt-6.2-astra）才有目录倍率，
-// 其余模型返回 0，表示沿用通用档位兜底，行为不变。
-// GPT-6.2 家族在 openAIGPT62UltrafastPromoCutoff 之前收 3x，之后回到 6x；
-// gpt-6 / gpt-6-astra 与 gpt-6.1-sol 全窗 6x。
-// 时点为零值时回退当前时刻，与 calculateTokenCost 的峰谷计费时点口径一致。
-func openAIUltrafastBillingMultiplierAt(model string, at time.Time) float64 {
-	if at.IsZero() {
-		at = timezone.Now()
-	}
-	canonical := canonicalizeOpenAIModelAliasSpelling(model)
-	switch {
-	case openai.GPT62ModelID(canonical) != "":
-		if at.Before(openAIGPT62UltrafastPromoCutoff) {
-			return 3
-		}
-		return 6
-	case isOpenAIGPT6AstraModel(canonical):
-		return 6
-	case openai.IsGPT61SolModelSpelling(canonical):
-		return 6
-	default:
-		return 0
 	}
 }
 
@@ -2168,13 +2144,12 @@ func (s *BillingService) applyModelSpecificPricingPolicyEx(model string, pricing
 		(pricing.InputPricePerTokenPriority > 0 && pricing.CacheCreationPricePerTokenPriority <= 0))
 	fastRatio := openAIModelFastPricingRatio(normalized)
 	needsOpus55FastMultiplier := claude.IsOpus55(model) && pricing.FastMultiplier == nil
-	ultrafastMultiplier := openAIUltrafastBillingMultiplierAt(model, pricingAt)
-	if !needsCacheCreationPolicy && fastRatio <= 0 && !needsOpus55FastMultiplier && ultrafastMultiplier <= 0 {
+	if !needsCacheCreationPolicy && fastRatio <= 0 && !needsOpus55FastMultiplier {
 		return pricing
 	}
 	cloned := *pricing
-	if ultrafastMultiplier > 0 {
-		cloned.UltrafastMultiplier = ultrafastMultiplier
+	if isOpenAIGPT6AstraModel(normalized) {
+		cloned.UltrafastMultiplier = 6
 	}
 	if needsOpus55FastMultiplier {
 		multiplier := 2.0

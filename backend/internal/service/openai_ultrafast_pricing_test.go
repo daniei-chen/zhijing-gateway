@@ -11,13 +11,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 同一组 token 在标准价 $2/MTok 输入、$10/MTok 输出下是 $12；Ultra Fast 6x = $72。
+// 标准价 $2/MTok 输入、$10/MTok 输出，1M input + 1M output = $12；Ultra Fast 6x = $72。
 const ultrafastStubCatalogJSON = `{
 	"gpt-6.1-sol": {"litellm_provider":"openai","input_cost_per_token":0.000002,"output_cost_per_token":0.00001},
 	"gpt-6.2-sol": {"litellm_provider":"openai","input_cost_per_token":0.000002,"output_cost_per_token":0.00001},
-	"gpt-6.2-astra": {"litellm_provider":"openai","input_cost_per_token":0.000002,"output_cost_per_token":0.00001},
-	"gpt-6-sol": {"litellm_provider":"openai","input_cost_per_token":0.000002,"output_cost_per_token":0.00001}
+	"gpt-6.2-astra": {"litellm_provider":"openai","input_cost_per_token":0.000002,"output_cost_per_token":0.00001}
 }`
+
+// ultrafastTestInstant 落在上游 gpt-6.2 族 3x 促销窗内（2027-03-01T08:00:00Z 之前），
+// 用来证明我们**不**采纳那条促销——时钟固定，不读系统时间。
+var ultrafastTestInstant = time.Date(2027, 2, 28, 0, 0, 0, 0, time.UTC)
 
 func newUltrafastTestBilling(t *testing.T) *BillingService {
 	t.Helper()
@@ -28,115 +31,136 @@ func ultrafastTestTokens() UsageTokens {
 	return UsageTokens{InputTokens: 1_000_000, OutputTokens: 1_000_000}
 }
 
-// ultrafastTokenCost 走用户计费入口（billing_service.go），时点由调用方注入。
+// ultrafastTokenCost 走用户计费入口（billing_service.go），计费时点由调用方注入。
 func ultrafastTokenCost(t *testing.T, svc *BillingService, model, serviceTier string, tokens UsageTokens, at time.Time) *CostBreakdown {
 	t.Helper()
 	resolver := NewModelPricingResolver(nil, svc)
 	resolved := resolver.Resolve(context.Background(), PricingInput{Model: model})
 	cost, err := svc.CalculateCostUnified(CostInput{
-		Ctx:             context.Background(),
-		Model:           model,
-		Tokens:          tokens,
-		RateMultiplier:  1,
-		ServiceTier:     serviceTier,
-		PricingAt:       at,
-		Resolver:        resolver,
-		Resolved:        resolved,
+		Ctx:            context.Background(),
+		Model:          model,
+		Tokens:         tokens,
+		RateMultiplier: 1,
+		ServiceTier:    serviceTier,
+		PricingAt:      at,
+		Resolver:       resolver,
+		Resolved:       resolved,
 	})
 	require.NoError(t, err)
 	require.NotNil(t, cost)
 	return cost
 }
 
-// TestUltrafastMultiplierGPT61SolChargesSixTimesStandard 覆盖 gpt-6.1-sol：上游目录
-// 6x，旧实现跟 priority 一起走 2x 兜底（少收 3 倍）。
+// assertUltrafastCost 断言实际金额，失败信息里同时印出两种口径的钱：
+// 旧实现 2.0x 与我们的定价 6.0x（金额单位 USD，用同一份价格输入算出）。
+func assertUltrafastCost(t *testing.T, label string, standard, got *CostBreakdown, wantMultiplier float64) {
+	t.Helper()
+	want := standard.TotalCost * wantMultiplier
+	legacy := standard.TotalCost * 2
+	require.InDeltaf(t, want, got.TotalCost, 1e-9,
+		"%s（USD）：标准价 $%.6f；旧实现 2.0x = $%.6f；我们的定价 %.1fx = $%.6f；实际 $%.6f（差 $%.6f）",
+		label, standard.TotalCost, legacy, wantMultiplier, want, got.TotalCost, got.TotalCost-want)
+}
+
+// TestUltrafastMultiplierGPT61SolChargesSixTimesStandard：任何模型、任何时点的
+// Ultra Fast 都是 6x 标准价。旧实现让 ultrafast 跟着 priority 走 2x 兜底（少收 3 倍）。
 func TestUltrafastMultiplierGPT61SolChargesSixTimesStandard(t *testing.T) {
 	svc := newUltrafastTestBilling(t)
 	tokens := ultrafastTestTokens()
-	at := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
 
-	standard := ultrafastTokenCost(t, svc, "gpt-6.1-sol", "", tokens, at)
-	require.InDelta(t, 12.0, standard.TotalCost, 1e-9)
+	standard := ultrafastTokenCost(t, svc, "gpt-6.1-sol", "", tokens, ultrafastTestInstant)
+	require.InDeltaf(t, 12.0, standard.TotalCost, 1e-9, "标准价基线（USD）应为 $12：1M input@$2/MTok + 1M output@$10/MTok")
 
-	ultrafast := ultrafastTokenCost(t, svc, "gpt-6.1-sol", OpenAIFastTierUltrafast, tokens, at)
-	require.InDelta(t, 72.0, ultrafast.TotalCost, 1e-9, "gpt-6.1-sol Ultra Fast 必须按目录 6x 收")
-	require.InDelta(t, 6.0, ultrafast.TotalCost/standard.TotalCost, 1e-12)
+	ultrafast := ultrafastTokenCost(t, svc, "gpt-6.1-sol", OpenAIFastTierUltrafast, tokens, ultrafastTestInstant)
+	assertUltrafastCost(t, "gpt-6.1-sol Ultra Fast", standard, ultrafast, 6.0)
 }
 
-// TestUltrafastMultiplierGPT62FamilyPromoWindow 覆盖 GPT-6.2 家族的 3x 促销窗：
-// 2027-03-01T08:00:00Z 之前 3x，到点回到 6x。时钟注入，不读系统时间。
-func TestUltrafastMultiplierGPT62FamilyPromoWindow(t *testing.T) {
+// TestUltrafastMultiplierForGPT62DoesNotAdoptUpstreamPromo 是一条**防回归**用例：
+// 上游对 gpt-6.2 族在 2027-03-01T08:00:00Z 之前给 3x，我们**不跟**——促销窗内也是 6x。
+// 谁把上游那条例外抄回来，这条就红。别把它「修正」成 3x。
+func TestUltrafastMultiplierForGPT62DoesNotAdoptUpstreamPromo(t *testing.T) {
 	svc := newUltrafastTestBilling(t)
 	tokens := ultrafastTestTokens()
 
 	for _, model := range []string{"gpt-6.2-sol", "gpt-6.2-astra"} {
-		for _, tc := range []struct {
-			name string
-			at   time.Time
-			want float64
-		}{
-			{name: "promo window", at: time.Date(2027, 2, 28, 0, 0, 0, 0, time.UTC), want: 3},
-			{name: "one second before cutoff", at: time.Date(2027, 3, 1, 7, 59, 59, 0, time.UTC), want: 3},
-			{name: "cutoff instant", at: time.Date(2027, 3, 1, 8, 0, 0, 0, time.UTC), want: 6},
-			{name: "after cutoff", at: time.Date(2027, 3, 1, 8, 0, 1, 0, time.UTC), want: 6},
-		} {
-			t.Run(model+"/"+tc.name, func(t *testing.T) {
-				standard := ultrafastTokenCost(t, svc, model, "", tokens, tc.at)
-				require.InDelta(t, 12.0, standard.TotalCost, 1e-9)
+		standard := ultrafastTokenCost(t, svc, model, "", tokens, ultrafastTestInstant)
+		require.InDeltaf(t, 12.0, standard.TotalCost, 1e-9, "%s 标准价基线（USD）应为 $12", model)
 
-				ultrafast := ultrafastTokenCost(t, svc, model, OpenAIFastTierUltrafast, tokens, tc.at)
-				require.InDelta(t, 12.0*tc.want, ultrafast.TotalCost, 1e-9)
-				require.InDelta(t, tc.want, ultrafast.TotalCost/standard.TotalCost, 1e-12)
-			})
-		}
+		ultrafast := ultrafastTokenCost(t, svc, model, OpenAIFastTierUltrafast, tokens, ultrafastTestInstant)
+		assertUltrafastCost(t, model+" Ultra Fast（上游促销窗内，不跟 3x）", standard, ultrafast, 6.0)
 	}
 }
 
-// TestUltrafastMultiplierBillingSitesAgree 要求两个收费点在同一个模型、同一档位、
-// 同一时点上给出同一个倍率，并且那个倍率是正确值 6.0——只断言相等会漏掉
-// 「两处一起错」。
+// TestUltrafastMultiplierGPT6AstraStaysSixTimes：astra 的数字不变（目录里对 astra
+// 显式写 6 的锚点与通用兜底现在同值，两条路径任一在就是 6x）。
+func TestUltrafastMultiplierGPT6AstraStaysSixTimes(t *testing.T) {
+	svc := newUltrafastTestBilling(t)
+	tokens := UsageTokens{InputTokens: 1_000, OutputTokens: 500}
+
+	standard := ultrafastTokenCost(t, svc, "gpt-6-astra", "", tokens, ultrafastTestInstant)
+	require.InDeltaf(t, 0.035, standard.TotalCost, 1e-12, "gpt-6-astra 标准价基线（USD）应为 $0.035：1k input@$10/MTok + 500 output@$50/MTok")
+
+	ultrafast := ultrafastTokenCost(t, svc, "gpt-6-astra", OpenAIFastTierUltrafast, tokens, ultrafastTestInstant)
+	assertUltrafastCost(t, "gpt-6-astra Ultra Fast", standard, ultrafast, 6.0)
+}
+
+// TestPriorityAndFastMultipliersUnaffected：只动 ultrafast，priority / fast 仍是 2x，
+// flex 仍是 0.5x，标准档仍是 1x。
+func TestPriorityAndFastMultipliersUnaffected(t *testing.T) {
+	require.InDelta(t, 2.0, serviceTierCostMultiplier("priority"), 1e-12)
+	require.InDelta(t, 2.0, serviceTierCostMultiplier("fast"), 1e-12)
+	require.InDelta(t, 2.0, serviceTierCostMultiplier(" Priority "), 1e-12)
+	require.InDelta(t, 6.0, serviceTierCostMultiplier("ultrafast"), 1e-12)
+	require.InDelta(t, 0.5, serviceTierCostMultiplier("flex"), 1e-12)
+	require.InDelta(t, 1.0, serviceTierCostMultiplier(""), 1e-12)
+
+	svc := newUltrafastTestBilling(t)
+	tokens := ultrafastTestTokens()
+	standard := ultrafastTokenCost(t, svc, "gpt-6.1-sol", "", tokens, ultrafastTestInstant)
+	for _, tier := range []string{"priority", "fast"} {
+		cost := ultrafastTokenCost(t, svc, "gpt-6.1-sol", tier, tokens, ultrafastTestInstant)
+		require.InDeltaf(t, 24.0, cost.TotalCost, 1e-9,
+			"%s（USD）：标准价 $%.6f；%s 2.0x = $%.6f；实际 $%.6f",
+			tier, standard.TotalCost, tier, standard.TotalCost*2, cost.TotalCost)
+	}
+}
+
+// TestUltrafastMultiplierHonorsExplicitPricingOverride：Ultra Fast 的默认值 6 走通用兜底，
+// 但定价行显式给出 UltrafastMultiplier 时以显式值为准（`billing_service.go` 对
+// gpt-6-astra 就是这样写的 6）。这条守住「将来改价改配置、不改代码」的通道。
+func TestUltrafastMultiplierHonorsExplicitPricingOverride(t *testing.T) {
+	pricing := &ModelPricing{
+		InputPricePerToken:  2e-6,
+		OutputPricePerToken: 10e-6,
+		UltrafastMultiplier: 3,
+	}
+	require.InDelta(t, 3.0, configuredServiceTierMultiplier("ultrafast", pricing), 1e-12)
+
+	cost := (&BillingService{}).computeTokenBreakdown(pricing, ultrafastTestTokens(), 1, "ultrafast", false)
+	require.InDeltaf(t, 36.0, cost.TotalCost, 1e-12,
+		"显式覆盖 3.0x（USD）：标准价 $12.000000；3.0x = $36.000000；6.0x 会是 $72.000000；实际 $%.6f", cost.TotalCost)
+}
+
+// TestUltrafastMultiplierBillingSitesAgree：两个收费点（billing_service.go 与
+// account_stats_pricing.go 的优先级 3）在同一模型同一档位下必须给出同一个倍率，
+// 而且那个倍率得是正确值 6.0——只断言相等会漏掉「两处一起少收」。
 func TestUltrafastMultiplierBillingSitesAgree(t *testing.T) {
 	svc := newUltrafastTestBilling(t)
 	tokens := ultrafastTestTokens()
-	at := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
 	const model = "gpt-6.1-sol"
 
-	standard := ultrafastTokenCost(t, svc, model, "", tokens, at)
-	require.InDelta(t, 12.0, standard.TotalCost, 1e-9)
+	standard := ultrafastTokenCost(t, svc, model, "", tokens, ultrafastTestInstant)
+	require.InDeltaf(t, 12.0, standard.TotalCost, 1e-9, "%s 标准价基线（USD）应为 $12", model)
 
-	userBilling := ultrafastTokenCost(t, svc, model, OpenAIFastTierUltrafast, tokens, at)
+	userBilling := ultrafastTokenCost(t, svc, model, OpenAIFastTierUltrafast, tokens, ultrafastTestInstant)
 
-	// 第二收费点：账号统计定价优先级 3（account_stats_pricing.go tryModelFilePricing）。
-	accountStats := tryModelFilePricing(svc, model, tokens, OpenAIFastTierUltrafast, at, true)
+	// 第二收费点：账号统计定价优先级 3。
+	accountStats := tryModelFilePricing(svc, model, tokens, OpenAIFastTierUltrafast, ultrafastTestInstant, true)
 	require.NotNil(t, accountStats)
 
-	require.InDelta(t, userBilling.TotalCost, *accountStats, 1e-9, "两个收费点必须一致")
-	require.InDelta(t, 72.0, *accountStats, 1e-9, "账号统计收费点必须等于 6x 标准价")
-	require.InDelta(t, 6.0, *accountStats/standard.TotalCost, 1e-12)
-}
-
-// TestOpenAIUltrafastBillingMultiplierMatrix 钉住目录白名单：只有上游声明支持
-// Ultra Fast 的模型有目录倍率，其余模型返回 0 沿用通用兜底（行为不变）。
-func TestOpenAIUltrafastBillingMultiplierMatrix(t *testing.T) {
-	promo := time.Date(2027, 2, 28, 0, 0, 0, 0, time.UTC)
-	post := time.Date(2027, 3, 1, 8, 0, 1, 0, time.UTC)
-	for _, tc := range []struct {
-		model string
-		at    time.Time
-		want  float64
-	}{
-		{model: "gpt-6", at: post, want: 6},
-		{model: "gpt-6-astra", at: post, want: 6},
-		{model: "openai/gpt-6-astra", at: post, want: 6},
-		{model: "gpt-6.1-sol", at: post, want: 6},
-		{model: "gpt-6.1-sol-high", at: post, want: 6},
-		{model: "gpt-6.2-sol", at: promo, want: 3},
-		{model: "gpt-6.2-astra", at: promo, want: 3},
-		{model: "gpt-6.2-sol", at: post, want: 6},
-		{model: "gpt-6-sol", at: post, want: 0},
-		{model: "gpt-6.1-terra", at: post, want: 0},
-		{model: "claude-sonnet-4", at: post, want: 0},
-	} {
-		require.InDelta(t, tc.want, openAIUltrafastBillingMultiplierAt(tc.model, tc.at), 1e-12, "%s @ %s", tc.model, tc.at)
-	}
+	require.InDeltaf(t, userBilling.TotalCost, *accountStats, 1e-9,
+		"两个收费点必须一致（USD）：用户计费 $%.6f；账号统计 $%.6f", userBilling.TotalCost, *accountStats)
+	require.InDeltaf(t, 72.0, *accountStats, 1e-9,
+		"账号统计收费点（USD）：标准价 $%.6f；旧实现 2.0x = $%.6f；我们的定价 6.0x = $72.000000；实际 $%.6f",
+		standard.TotalCost, standard.TotalCost*2, *accountStats)
 }
