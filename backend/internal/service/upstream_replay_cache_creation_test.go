@@ -190,19 +190,24 @@ func TestCacheCreationBillingSitesAgree(t *testing.T) {
 		CacheWrite1hPrice: floatPtr(test1hPrice),
 	}
 
-	inputs := []UsageTokens{
-		{CacheCreationTokens: 100},
-		{CacheCreationTokens: 100, CacheCreation5mTokens: 40},
-		{CacheCreationTokens: 100, CacheCreation1hTokens: 60},
-		{CacheCreationTokens: 100, CacheCreation5mTokens: 40, CacheCreation1hTokens: 30},
-		{CacheCreationTokens: 120, CacheCreation5mTokens: 80, CacheCreation1hTokens: 160},
-		{CacheCreationTokens: 100, CacheCreation5mTokens: -5},
-		{CacheCreation5mTokens: 40},
+	// 每例同时钉死绝对金额：只比两处相等会在「两处一起少收」时骗绿。
+	cases := []struct {
+		tokens UsageTokens
+		want   float64
+	}{
+		{UsageTokens{CacheCreationTokens: 100}, 100 * test5mPrice},
+		{UsageTokens{CacheCreationTokens: 100, CacheCreation5mTokens: 40}, 100 * test5mPrice},
+		{UsageTokens{CacheCreationTokens: 100, CacheCreation1hTokens: 60}, 40*test5mPrice + 60*test1hPrice},
+		{UsageTokens{CacheCreationTokens: 100, CacheCreation5mTokens: 40, CacheCreation1hTokens: 30}, 40*test5mPrice + 30*test1hPrice + 30*test5mPrice},
+		{UsageTokens{CacheCreationTokens: 120, CacheCreation5mTokens: 80, CacheCreation1hTokens: 160}, 40*test5mPrice + 80*test1hPrice},
+		{UsageTokens{CacheCreationTokens: 100, CacheCreation5mTokens: -5}, 100 * test5mPrice},
+		{UsageTokens{CacheCreation5mTokens: 40}, 40 * test5mPrice},
 	}
-	for i, tokens := range inputs {
-		want := bs.computeCacheCreationCost(pricing, tokens, test5mPrice, 1)
-		total := calculateTokenStatsCost(channelPricing, tokens)
+	for i, tc := range cases {
+		got := bs.computeCacheCreationCost(pricing, tc.tokens, test5mPrice, 1)
+		require.InDelta(t, tc.want, got, 1e-12, "case %d: 成交价金额", i)
+		total := calculateTokenStatsCost(channelPricing, tc.tokens)
 		require.NotNil(t, total, "case %d", i)
-		require.InDelta(t, want, *total, 1e-12, "case %d: 两处收费点必须同值", i)
+		require.InDelta(t, got, *total, 1e-12, "case %d: 两处收费点必须同值", i)
 	}
 }
