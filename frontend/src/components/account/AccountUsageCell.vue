@@ -901,11 +901,6 @@ const hasOpenAIUsageFallback = computed(() => {
   return !!usageInfo.value?.five_hour || !!usageInfo.value?.seven_day
 })
 
-const hasOpenAIQuotaObservation = computed(() => {
-  const windows = [usageInfo.value?.five_hour, usageInfo.value?.seven_day]
-  return windows.some(window => window && !window.utilization_unknown)
-})
-
 function estimateWindowTotalCost(window?: AccountUsageInfo['seven_day']) {
   const utilization = window?.utilization
   const currentCost = window?.window_stats?.cost
