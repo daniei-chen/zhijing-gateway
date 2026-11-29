@@ -28,23 +28,24 @@ func TestNativeAnthropicRouteCarriesCacheCreationSplit(t *testing.T) {
 		ttl5m         = 20
 		ttl1h         = 30
 	)
+	newline := string(rune(10))
 	cacheUsage := fmt.Sprintf(`"input_tokens":%d,"output_tokens":2,"cache_read_input_tokens":7,`+
 		`"cache_creation_input_tokens":%d,`+
 		`"cache_creation":{"ephemeral_5m_input_tokens":%d,"ephemeral_1h_input_tokens":%d}`,
 		uncachedInput, aggregate, ttl5m, ttl1h)
 	message := `{"id":"msg_native_cache","type":"message","role":"assistant","model":"k3","content":[],"usage":{` + cacheUsage + `}}`
-	ssePayload := "event: message_start
-data: {\"type\":\"message_start\",\"message\":" + message + "}
-
-" +
-		"event: message_delta
-data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}
-
-" +
-		"event: message_stop
-data: {\"type\":\"message_stop\"}
-
-"
+	ssePayload := strings.Join([]string{
+		"event: message_start",
+		`data: {"type":"message_start","message":` + message + `}`,
+		"",
+		"event: message_delta",
+		`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}`,
+		"",
+		"event: message_stop",
+		`data: {"type":"message_stop"}`,
+		"",
+		"",
+	}, newline)
 
 	for _, route := range []string{"messages", "chat", "responses"} {
 		for _, stream := range []bool{false, true} {
