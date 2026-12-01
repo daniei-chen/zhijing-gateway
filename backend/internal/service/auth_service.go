@@ -564,6 +564,9 @@ func (s *AuthService) Login(ctx context.Context, email, password string) (string
 	if !user.IsActive() {
 		return "", nil, ErrUserNotActive
 	}
+	if user.PasskeyRequired {
+		return "", nil, ErrPasskeyLoginRequired
+	}
 
 	// 生成JWT token
 	token, err := s.GenerateToken(ctx, user)
@@ -1435,6 +1438,9 @@ func isReservedEmail(email string) bool {
 // 使用新的access_token_expire_minutes配置项（如果配置了），否则回退到expire_hour。
 // 会话指纹（IP/UA）从 ctx 中提取（由 HTTP 入口中间件注入），缺失时生成不带绑定的 token。
 func (s *AuthService) GenerateToken(ctx context.Context, user *User) (string, error) {
+	if user.PasskeyRequired {
+		return "", ErrPasskeyLoginRequired
+	}
 	sessionID, err := randomHexString(8)
 	if err != nil {
 		return "", fmt.Errorf("generate session id: %w", err)
@@ -1715,7 +1721,7 @@ func (s *AuthService) ResetPassword(ctx context.Context, email, token, newPasswo
 	user.PasswordHash = hashedPassword
 	user.TokenVersion++ // Invalidate all existing tokens
 
-	// TokenVersion 无对应数据库列（见 resolvedTokenVersion：由 email+password_hash 指纹推导），
+	// 改密通过 email+password_hash 指纹撤销旧令牌，保留持久化的会话版本。
 	// 写回 password_hash 本身即可让旧 token 失效。
 	if err := s.userRepo.Update(ctx, user, UserUpdateFields{PasswordHash: true}); err != nil {
 		logger.LegacyPrintf("service.auth", "[Auth] Database error updating password for user %d: %v", user.ID, err)
@@ -1750,6 +1756,19 @@ type TokenPairWithUser struct {
 // GenerateTokenPair 生成Access Token和Refresh Token对
 // familyID: 可选的Token家族ID，用于Token轮转时保持家族关系
 func (s *AuthService) GenerateTokenPair(ctx context.Context, user *User, familyID string) (*TokenPair, error) {
+	if user.PasskeyRequired {
+		return nil, ErrPasskeyLoginRequired
+	}
+	return s.issueNewTokenPair(ctx, user, familyID)
+}
+
+// GeneratePasskeyTokenPair is only for a completed, user-verified passkey
+// sign-in. Password and OAuth sign-ins must use the guarded issuance methods.
+func (s *AuthService) GeneratePasskeyTokenPair(ctx context.Context, user *User) (*TokenPair, error) {
+	return s.issueNewTokenPair(ctx, user, "")
+}
+
+func (s *AuthService) issueNewTokenPair(ctx context.Context, user *User, familyID string) (*TokenPair, error) {
 	// 检查 refreshTokenCache 是否可用
 	if s.refreshTokenCache == nil {
 		return nil, ErrServiceUnavailable

@@ -75,9 +75,11 @@ type PendingOAuthBindLoginSession struct {
 
 // TotpStatus represents the TOTP status for a user
 type TotpStatus struct {
-	Enabled        bool       `json:"enabled"`
-	EnabledAt      *time.Time `json:"enabled_at,omitempty"`
-	FeatureEnabled bool       `json:"feature_enabled"`
+	Enabled           bool       `json:"enabled"`
+	EnabledAt         *time.Time `json:"enabled_at,omitempty"`
+	FeatureEnabled    bool       `json:"feature_enabled"`
+	MigrationRequired bool       `json:"migration_required"`
+	PasskeyRequired   bool       `json:"passkey_required"`
 }
 
 // TotpSetupResponse represents the response for initiating TOTP setup
@@ -101,6 +103,7 @@ type TotpService struct {
 	userRepo          UserRepository
 	encryptor         SecretEncryptor
 	cache             TotpCache
+	passkeyStepUp     passkeyStepUpConfig
 	settingService    *SettingService
 	emailService      *EmailService
 	emailQueueService *EmailQueueService
@@ -127,7 +130,8 @@ func NewTotpService(
 
 // GetStatus returns the TOTP status for a user
 func (s *TotpService) GetStatus(ctx context.Context, userID int64) (*TotpStatus, error) {
-	featureEnabled := s.settingService.IsTotpEnabled(ctx)
+	retiring := s.settingService.TotpRetirementEnabled()
+	featureEnabled := !retiring && s.settingService.IsTotpEnabled(ctx)
 
 	user, err := s.userRepo.GetByID(ctx, userID)
 	if err != nil {
@@ -135,9 +139,11 @@ func (s *TotpService) GetStatus(ctx context.Context, userID int64) (*TotpStatus,
 	}
 
 	return &TotpStatus{
-		Enabled:        user.TotpEnabled,
-		EnabledAt:      user.TotpEnabledAt,
-		FeatureEnabled: featureEnabled,
+		Enabled:           user.TotpEnabled,
+		EnabledAt:         user.TotpEnabledAt,
+		FeatureEnabled:    featureEnabled,
+		MigrationRequired: retiring && user.TotpEnabled,
+		PasskeyRequired:   user.PasskeyRequired,
 	}, nil
 }
 
@@ -169,6 +175,9 @@ func (s *TotpService) verifyIdentity(ctx context.Context, user *User, emailCode,
 // InitiateSetup starts the TOTP setup process
 // If email verification is enabled, emailCode is required; otherwise password is required
 func (s *TotpService) InitiateSetup(ctx context.Context, userID int64, emailCode, password string) (*TotpSetupResponse, error) {
+	if s.settingService.TotpRetirementEnabled() {
+		return nil, ErrTotpRetirementActive
+	}
 	// Check if TOTP feature is enabled globally
 	if !s.settingService.IsTotpEnabled(ctx) {
 		return nil, ErrTotpNotEnabled
@@ -224,6 +233,9 @@ func (s *TotpService) InitiateSetup(ctx context.Context, userID int64, emailCode
 
 // CompleteSetup completes the TOTP setup by verifying the code
 func (s *TotpService) CompleteSetup(ctx context.Context, userID int64, totpCode, setupToken string) error {
+	if s.settingService.TotpRetirementEnabled() {
+		return ErrTotpRetirementActive
+	}
 	// Check if TOTP feature is enabled globally
 	if !s.settingService.IsTotpEnabled(ctx) {
 		return ErrTotpNotEnabled
@@ -248,15 +260,6 @@ func (s *TotpService) CompleteSetup(ctx context.Context, userID int64, totpCode,
 	if !totp.Validate(totpCode, session.Secret) {
 		return ErrTotpInvalidCode
 	}
-
-	setupSecretPrefix := "N/A"
-	if len(session.Secret) >= 4 {
-		setupSecretPrefix = session.Secret[:4]
-	}
-	slog.Debug("totp_complete_setup_before_encrypt",
-		"user_id", userID,
-		"secret_len", len(session.Secret),
-		"secret_prefix", setupSecretPrefix)
 
 	// Encrypt the secret
 	encryptedSecret, err := s.encryptor.Encrypt(session.Secret)
@@ -306,6 +309,9 @@ func (s *TotpService) CompleteSetup(ctx context.Context, userID int64, totpCode,
 // Disable disables TOTP for a user
 // If email verification is enabled, emailCode is required; otherwise password is required
 func (s *TotpService) Disable(ctx context.Context, userID int64, emailCode, password string) error {
+	if s.settingService.TotpRetirementEnabled() {
+		return ErrTotpRetirementActive
+	}
 	// Get user
 	user, err := s.userRepo.GetByID(ctx, userID)
 	if err != nil {
@@ -326,6 +332,25 @@ func (s *TotpService) Disable(ctx context.Context, userID int64, emailCode, pass
 	}
 
 	return nil
+}
+
+// VerifyMigrationCode returns the verified enrollment identity to compare in
+// the transaction that replaces it. A stale proof must not clear another key.
+func (s *TotpService) VerifyMigrationCode(ctx context.Context, userID int64, code string) (string, error) {
+	if !s.settingService.TotpRetirementEnabled() {
+		return "", ErrPasskeysDisabled
+	}
+	user, err := s.userRepo.GetByID(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	if !user.IsActive() || !user.TotpEnabled || user.PasskeyRequired || user.TotpSecretEncrypted == nil {
+		return "", ErrTotpNotSetup
+	}
+	if err := s.VerifyCode(ctx, userID, code); err != nil {
+		return "", err
+	}
+	return *user.TotpSecretEncrypted, nil
 }
 
 // VerifyCode verifies a TOTP code for a user
@@ -370,22 +395,11 @@ func (s *TotpService) VerifyCode(ctx context.Context, userID int64, code string)
 		return infraerrors.InternalServer("TOTP_VERIFY_ERROR", "failed to verify totp code")
 	}
 
-	secretPrefix := "N/A"
-	if len(secret) >= 4 {
-		secretPrefix = secret[:4]
-	}
-	slog.Debug("totp_verify_decrypted",
-		"user_id", userID,
-		"secret_len", len(secret),
-		"secret_prefix", secretPrefix)
-
 	// Verify the code
 	valid := totp.Validate(code, secret)
 	slog.Debug("totp_verify_result",
 		"user_id", userID,
 		"valid", valid,
-		"secret_len", len(secret),
-		"secret_prefix", secretPrefix,
 		"server_time", time.Now().UTC().Format(time.RFC3339))
 
 	if !valid {
@@ -406,6 +420,9 @@ const StepUpGrantTTL = 15 * time.Minute
 // VerifyStepUp 校验 TOTP 码并授予当前会话一段时间的 step-up 权限。
 // 返回授权有效期，供前端展示/设置提醒。
 func (s *TotpService) VerifyStepUp(ctx context.Context, userID int64, sessionKey, code string) (time.Duration, error) {
+	if s.PasskeyStepUpEnabled() {
+		return 0, ErrPasskeyRequired
+	}
 	if err := s.VerifyCode(ctx, userID, code); err != nil {
 		return 0, err
 	}

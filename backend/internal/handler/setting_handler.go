@@ -54,6 +54,7 @@ func (h *SettingHandler) GetPublicSettings(c *gin.Context) {
 		InvitationCodeEnabled:               settings.InvitationCodeEnabled,
 		TotpEnabled:                         settings.TotpEnabled,
 		PasskeyEnabled:                      settings.PasskeyEnabled,
+		TotpRetirementEnabled:               settings.TotpRetirementEnabled,
 		LoginAgreementEnabled:               settings.LoginAgreementEnabled,
 		LoginAgreementMode:                  settings.LoginAgreementMode,
 		LoginAgreementUpdatedAt:             settings.LoginAgreementUpdatedAt,

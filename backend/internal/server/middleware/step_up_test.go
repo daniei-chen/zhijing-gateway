@@ -143,6 +143,61 @@ func TestEnforceStepUpPassesWithGrant(t *testing.T) {
 	require.False(t, c.IsAborted())
 }
 
+type passkeyStepUpTestChecker struct {
+	stepUpGrantChecker
+	enrolled bool
+	grantErr error
+	grants   map[int64]map[string]bool
+}
+
+func (s passkeyStepUpTestChecker) PasskeyStepUpEnabled() bool { return true }
+
+func (s passkeyStepUpTestChecker) HasPasskeyStepUpCredentials(context.Context, int64) (bool, error) {
+	return s.enrolled, nil
+}
+
+func (s passkeyStepUpTestChecker) HasPasskeyStepUpGrant(_ context.Context, userID int64, sessionID string) (bool, error) {
+	return s.grants[userID][sessionID], s.grantErr
+}
+
+func TestForcedStepUpUsesPasskeyGrantsForCurrentSessionDuringRetirement(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		method   string
+		userID   int64
+		session  string
+		enrolled bool
+		grantErr error
+		wantCode string
+		status   int
+	}{
+		{name: "current session verified", method: "jwt", userID: 1, session: "verified-browser", enrolled: true, status: http.StatusOK},
+		{name: "different session", method: "jwt", userID: 1, session: "different-browser", enrolled: true, wantCode: "STEP_UP_REQUIRED", status: http.StatusForbidden},
+		{name: "different account", method: "jwt", userID: 2, session: "verified-browser", enrolled: true, wantCode: "STEP_UP_REQUIRED", status: http.StatusForbidden},
+		{name: "legacy session", method: "jwt", userID: 1, enrolled: true, wantCode: "STEP_UP_SESSION_REQUIRED", status: http.StatusForbidden},
+		{name: "no passkey", method: "jwt", userID: 1, session: "verified-browser", wantCode: "STEP_UP_PASSKEY_NOT_ENROLLED", status: http.StatusForbidden},
+		{name: "redis failure", method: "jwt", userID: 1, session: "verified-browser", enrolled: true, grantErr: errors.New("redis unavailable"), wantCode: "STEP_UP_UNAVAILABLE", status: http.StatusServiceUnavailable},
+		{name: "machine credential", method: service.AuditAuthMethodAdminAPIKey, userID: 1, session: "verified-browser", enrolled: true, wantCode: "STEP_UP_ADMIN_API_KEY_FORBIDDEN", status: http.StatusForbidden},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c, rec := newStepUpTestContext(t)
+			c.Set("auth_method", test.method)
+			c.Set(string(ContextKeyUser), AuthSubject{UserID: test.userID})
+			c.Set(ContextKeySessionID, test.session)
+			checker := passkeyStepUpTestChecker{
+				stepUpGrantChecker: stubStepUpGrantChecker{granted: true},
+				enrolled:           test.enrolled,
+				grantErr:           test.grantErr,
+				grants:             map[int64]map[string]bool{1: {"verified-browser": true}},
+			}
+			forcedStepUpAuth(checker, nil)(c)
+			require.Equal(t, test.status, rec.Code)
+			require.Equal(t, test.wantCode != "", c.IsAborted())
+			require.Equal(t, test.wantCode, forcedStepUpAuditExtra(t, c)[auditExtraForcedStepUpReason])
+		})
+	}
+}
+
 // 功能开关关闭时：不论 TOTP/grant/凭证类型，一律放行（恢复门控引入前行为）。
 func TestEnforceStepUpDisabledSkipsAllChecks(t *testing.T) {
 	disabled := stubStepUpSettingReader{enabled: false}

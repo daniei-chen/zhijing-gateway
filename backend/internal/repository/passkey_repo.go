@@ -123,13 +123,22 @@ func (r *passkeyRepository) Create(
 	if name == "" {
 		name = "Passkey"
 	}
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return nil, fmt.Errorf("begin passkey enrollment: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := requirePasskeyMode(ctx, tx, record.UserID, record.ExpectedPasskeyRequired); err != nil {
+		return nil, err
+	}
+
 	created := &service.PasskeyCredentialRecord{
 		UserID:     record.UserID,
 		UserHandle: append([]byte(nil), record.UserHandle...),
 		Name:       name,
 		Credential: record.Credential,
 	}
-	err = r.db.QueryRowContext(ctx, `
+	err = tx.QueryRowContext(ctx, `
 		INSERT INTO passkey_credentials
 		    (user_id, credential_id, name, credential_data)
 		VALUES ($1, $2, $3, $4::jsonb)
@@ -142,6 +151,9 @@ func (r *passkeyRepository) Create(
 			return nil, service.ErrPasskeyExists
 		}
 		return nil, fmt.Errorf("create passkey credential: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit passkey enrollment: %w", err)
 	}
 	return created, nil
 }
@@ -189,15 +201,124 @@ func (r *passkeyRepository) Rename(
 func (r *passkeyRepository) Delete(
 	ctx context.Context,
 	userID, credentialID int64,
+	expectedPasskeyRequired bool,
 ) error {
-	result, err := r.db.ExecContext(ctx, `
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return fmt.Errorf("begin passkey deletion: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := requirePasskeyMode(ctx, tx, userID, expectedPasskeyRequired); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `
 		DELETE FROM passkey_credentials
 		WHERE user_id = $1 AND id = $2
 	`, userID, credentialID)
 	if err != nil {
 		return fmt.Errorf("delete passkey credential: %w", err)
 	}
-	return requirePasskeyAffected(result)
+	if err := requirePasskeyAffected(result); err != nil {
+		return err
+	}
+	if expectedPasskeyRequired {
+		var hasRemaining bool
+		err := tx.QueryRowContext(ctx, `
+			SELECT EXISTS (SELECT 1 FROM passkey_credentials WHERE user_id = $1)
+		`, userID).Scan(&hasRemaining)
+		if err != nil {
+			return fmt.Errorf("check remaining passkeys: %w", err)
+		}
+		if !hasRemaining {
+			return service.ErrPasskeyLastRequired
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit passkey deletion: %w", err)
+	}
+	return nil
+}
+
+func (r *passkeyRepository) MigrateTotp(
+	ctx context.Context,
+	userID int64,
+	expectedEncryptedTOTP string,
+	credentialID []byte,
+) error {
+	if expectedEncryptedTOTP == "" || len(credentialID) == 0 {
+		return service.ErrPasskeyVerify
+	}
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return fmt.Errorf("begin TOTP retirement: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	required, err := lockPasskeyUser(ctx, tx, userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return service.ErrPasskeyVerify
+	}
+	if err != nil {
+		return err
+	}
+	if required {
+		return service.ErrPasskeyVerify
+	}
+	// In READ COMMITTED this statement sees credential changes committed before
+	// we acquired the user lock. Delete cannot remove the credential while held.
+	result, err := tx.ExecContext(ctx, `
+		UPDATE users
+		SET passkey_required = TRUE, totp_enabled = FALSE,
+		    totp_secret_encrypted = NULL, totp_enabled_at = NULL,
+		    token_version = token_version + 1, updated_at = NOW()
+		WHERE id = $1 AND totp_enabled AND totp_secret_encrypted = $2 AND status = $4
+		  AND EXISTS (
+		      SELECT 1 FROM passkey_credentials WHERE user_id = $1 AND credential_id = $3
+		  )
+	`, userID, expectedEncryptedTOTP, credentialID, service.StatusActive)
+	if err != nil {
+		return fmt.Errorf("retire TOTP: %w", err)
+	}
+	if err := requirePasskeyAffected(result); err != nil {
+		if errors.Is(err, service.ErrPasskeyNotFound) {
+			return service.ErrPasskeyVerify
+		}
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit TOTP retirement: %w", err)
+	}
+	return nil
+}
+
+// A single user row lock serializes retirement and credential writes affecting
+// which credentials the account can use to sign in.
+func lockPasskeyUser(ctx context.Context, tx *sql.Tx, userID int64) (bool, error) {
+	var required bool
+	err := tx.QueryRowContext(ctx, `
+		SELECT passkey_required FROM users
+		WHERE id = $1 AND deleted_at IS NULL
+		FOR UPDATE
+	`, userID).Scan(&required)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, fmt.Errorf("lock passkey user: %w", err)
+	}
+	return required, err
+}
+
+func requirePasskeyMode(ctx context.Context, tx *sql.Tx, userID int64, expectedRequired bool) error {
+	required, err := lockPasskeyUser(ctx, tx, userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return service.ErrPasskeyNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if required != expectedRequired {
+		return service.ErrPasskeyManagementProof
+	}
+	return nil
 }
 
 type passkeyScanner interface {

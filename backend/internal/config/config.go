@@ -790,10 +790,11 @@ type CORSConfig struct {
 // RPID and RPOrigins are security boundaries and must never be inferred from
 // untrusted request Host or Origin headers.
 type WebAuthnConfig struct {
-	Enabled       bool     `mapstructure:"enabled"`
-	RPDisplayName string   `mapstructure:"rp_display_name"`
-	RPID          string   `mapstructure:"rp_id"`
-	RPOrigins     []string `mapstructure:"rp_origins"`
+	Enabled               bool     `mapstructure:"enabled"`
+	TotpRetirementEnabled bool     `mapstructure:"totp_retirement_enabled"`
+	RPDisplayName         string   `mapstructure:"rp_display_name"`
+	RPID                  string   `mapstructure:"rp_id"`
+	RPOrigins             []string `mapstructure:"rp_origins"`
 }
 
 const MaxForwardedClientIPHeaders = 16
@@ -2264,6 +2265,7 @@ func setDefaults() {
 	// WebAuthn / Passkeys are opt-in because every deployment must explicitly
 	// declare its relying-party domain and trusted browser origins.
 	viper.SetDefault("webauthn.enabled", false)
+	viper.SetDefault("webauthn.totp_retirement_enabled", false)
 	viper.SetDefault("webauthn.rp_display_name", "智境网关")
 	viper.SetDefault("webauthn.rp_id", "")
 	viper.SetDefault("webauthn.rp_origins", []string{})
@@ -3075,6 +3077,9 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("server.frontend_url invalid: must not include userinfo")
 		}
 		warnIfInsecureURL("server.frontend_url", c.Server.FrontendURL)
+	}
+	if c.WebAuthn.TotpRetirementEnabled && !c.WebAuthn.Enabled {
+		return fmt.Errorf("webauthn.totp_retirement_enabled requires webauthn.enabled")
 	}
 	if c.WebAuthn.Enabled {
 		c.WebAuthn.RPDisplayName = strings.TrimSpace(c.WebAuthn.RPDisplayName)

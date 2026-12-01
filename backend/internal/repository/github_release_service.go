@@ -147,35 +147,65 @@ func (c *githubReleaseClient) FetchLatestRelease(ctx context.Context, repo strin
 }
 
 func (c *githubReleaseClient) FetchRecentReleases(ctx context.Context, repo string, perPage int) ([]*service.GitHubRelease, error) {
+	releases, _, err := c.FetchReleasesPage(ctx, repo, perPage, 1)
+	return releases, err
+}
+
+// FetchReleasesPage reads a bounded page and observes GitHub's next-page marker.
+// The caller requests subsequent page numbers against the same fixed API host.
+func (c *githubReleaseClient) FetchReleasesPage(ctx context.Context, repo string, perPage, page int) ([]*service.GitHubRelease, bool, error) {
 	if perPage <= 0 {
 		perPage = 10
 	}
 	if perPage > 100 {
 		perPage = 100 // GitHub API hard limit
 	}
-	url := fmt.Sprintf("https://api.github.com/repos/%s/releases?per_page=%d", repo, perPage)
+	if page < 1 {
+		return nil, false, fmt.Errorf("GitHub release page must be positive")
+	}
+	url := fmt.Sprintf("https://api.github.com/repos/%s/releases?per_page=%d&page=%d", repo, perPage, page)
 
 	req, err := c.newAPIRequest(ctx, url)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GitHub API returned %d", resp.StatusCode)
+		return nil, false, fmt.Errorf("GitHub API returned %d", resp.StatusCode)
 	}
 
 	var releases []*service.GitHubRelease
-	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
-		return nil, err
+	const maxReleasePageBytes = 16 << 20
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxReleasePageBytes)).Decode(&releases); err != nil {
+		return nil, false, err
 	}
 
-	return releases, nil
+	// A full page without a Link header is ambiguous if a proxy stripped it.
+	links := resp.Header.Values("Link")
+	return releases, githubReleaseHasNextPage(links) || (len(links) == 0 && len(releases) == perPage), nil
+}
+
+func githubReleaseHasNextPage(links []string) bool {
+	for _, header := range links {
+		for _, entry := range strings.Split(header, ",") {
+			_, params, ok := strings.Cut(entry, ">")
+			if !ok {
+				continue
+			}
+			for _, param := range strings.Split(params, ";") {
+				if rel := strings.TrimSpace(param); rel == `rel="next"` || rel == "rel=next" {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func (c *githubReleaseClient) DownloadFile(ctx context.Context, url, dest string, maxSize int64) error {

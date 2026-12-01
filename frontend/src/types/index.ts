@@ -227,6 +227,7 @@ export interface PublicSettings {
   tencent_captcha_app_id?: string
   tencent_captcha_region?: string
   passkey_enabled?: boolean
+  totp_retirement_enabled?: boolean
   turnstile_site_key: string
   aliyun_captcha_enabled?: boolean
   aliyun_captcha_scene_id?: string
@@ -2479,6 +2480,8 @@ export interface TotpStatus {
   enabled: boolean
   enabled_at: number | null  // Unix timestamp in seconds
   feature_enabled: boolean
+  migration_required?: boolean
+  passkey_required?: boolean
 }
 
 export interface TotpSetupRequest {

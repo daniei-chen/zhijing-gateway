@@ -217,6 +217,7 @@ export default {
       security: {
         passkey: 'Passkey Sign-in',
         passkeyHint: 'Allow passwordless sign-in and user-managed passkeys when the relying party configuration is valid.',
+        passkeyRetirementHint: 'The server keeps passkey sign-in available while authenticator apps are being retired. Existing users can switch in Profile.',
         passkeyConfigured: 'WebAuthn relying party configuration is valid.',
         passkeyNotConfigured: 'Configure a valid RP ID and allowed HTTPS origins before enabling passkey sign-in.',
         passkeyRPID: 'RP ID',
@@ -225,7 +226,9 @@ export default {
         passkeyDeploymentHint: 'Ask the server operator to set webauthn.enabled to true, configure webauthn.rp_id (domain only) and webauthn.rp_origins (full HTTPS origins), then restart the service.',
         stepUp: 'Step-up 2FA for Sensitive Operations',
         stepUpHint: 'When enabled, sensitive operations (account/proxy export, backup creation and download, S3 config changes, promoting admins) require a recent TOTP verification (valid for 15 minutes). Your own account must have 2FA enabled before turning this on; turning it off also requires step-up verification.',
+        stepUpPasskeyHint: 'When enabled, additional sensitive operations require recent passkey verification. The verification lasts 15 minutes. Add a passkey before turning this on.',
         stepUpEnableRequiresTotp: 'Enable 2FA (TOTP) for your own account in Profile before turning on step-up verification.',
+        stepUpEnableRequiresPasskey: 'Add a passkey to your account in Profile before turning on step-up verification.',
         sessionBinding: 'Session IP/UA Binding',
         sessionBindingHint: 'Bind login sessions to the client IP and User-Agent. Any change immediately invalidates the session and forces re-login, raising the bar for stolen-credential reuse.',
         auditRetention: 'Audit Log Retention (days)',

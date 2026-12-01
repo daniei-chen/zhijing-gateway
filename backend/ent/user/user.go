@@ -45,6 +45,10 @@ const (
 	FieldTotpEnabled = "totp_enabled"
 	// FieldTotpEnabledAt holds the string denoting the totp_enabled_at field in the database.
 	FieldTotpEnabledAt = "totp_enabled_at"
+	// FieldPasskeyRequired holds the string denoting the passkey_required field in the database.
+	FieldPasskeyRequired = "passkey_required"
+	// FieldTokenVersion holds the string denoting the token_version field in the database.
+	FieldTokenVersion = "token_version"
 	// FieldSignupSource holds the string denoting the signup_source field in the database.
 	FieldSignupSource = "signup_source"
 	// FieldLastLoginAt holds the string denoting the last_login_at field in the database.
@@ -211,6 +215,8 @@ var Columns = []string{
 	FieldTotpSecretEncrypted,
 	FieldTotpEnabled,
 	FieldTotpEnabledAt,
+	FieldPasskeyRequired,
+	FieldTokenVersion,
 	FieldSignupSource,
 	FieldLastLoginAt,
 	FieldLastActiveAt,
@@ -279,6 +285,10 @@ var (
 	DefaultNotes string
 	// DefaultTotpEnabled holds the default value on creation for the "totp_enabled" field.
 	DefaultTotpEnabled bool
+	// DefaultPasskeyRequired holds the default value on creation for the "passkey_required" field.
+	DefaultPasskeyRequired bool
+	// DefaultTokenVersion holds the default value on creation for the "token_version" field.
+	DefaultTokenVersion int64
 	// DefaultSignupSource holds the default value on creation for the "signup_source" field.
 	DefaultSignupSource string
 	// SignupSourceValidator is a validator for the "signup_source" field. It is called by the builders before save.
@@ -378,6 +388,16 @@ func ByTotpEnabled(opts ...sql.OrderTermOption) OrderOption {
 // ByTotpEnabledAt orders the results by the totp_enabled_at field.
 func ByTotpEnabledAt(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldTotpEnabledAt, opts...).ToFunc()
+}
+
+// ByPasskeyRequired orders the results by the passkey_required field.
+func ByPasskeyRequired(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldPasskeyRequired, opts...).ToFunc()
+}
+
+// ByTokenVersion orders the results by the token_version field.
+func ByTokenVersion(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldTokenVersion, opts...).ToFunc()
 }
 
 // BySignupSource orders the results by the signup_source field.

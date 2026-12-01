@@ -193,6 +193,9 @@ func (s *SettingService) PasskeyEnabled(ctx context.Context) (bool, error) {
 	if !s.passkeyConfigured() {
 		return false, nil
 	}
+	if s.TotpRetirementEnabled() {
+		return true, nil
+	}
 	value, err := s.settingRepo.GetValue(ctx, SettingKeyPasskeyEnabled)
 	if errors.Is(err, ErrSettingNotFound) {
 		return true, nil // configured deployments default to enabled until the admin persists the switch
@@ -219,12 +222,21 @@ func (s *SettingService) passkeyConfigured() bool {
 	return s != nil && s.cfg != nil && s.cfg.WebAuthn.Enabled
 }
 
+// TotpRetirementEnabled is a deployment setting. During retirement the runtime
+// switch cannot disable the only sign-in method for migrated accounts.
+func (s *SettingService) TotpRetirementEnabled() bool {
+	return s.passkeyConfigured() && s.cfg.WebAuthn.TotpRetirementEnabled
+}
+
 // passkeySettingEnabled must stay ANDed with passkeyConfigured: a stale
 // "true" row after the WebAuthn config is removed would otherwise make the
 // admin update gate reject every settings save while the UI toggle is locked.
 func (s *SettingService) passkeySettingEnabled(settings map[string]string) bool {
 	if !s.passkeyConfigured() {
 		return false
+	}
+	if s.TotpRetirementEnabled() {
+		return true
 	}
 	value, ok := settings[SettingKeyPasskeyEnabled]
 	if !ok {

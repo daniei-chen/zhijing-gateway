@@ -143,7 +143,7 @@ func TestGatewayService_Forward_StreamReadErrorAfterOutputPreservesPartialUsage(
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
 		Body: &streamReadCloser{
-			payload: []byte("data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":9,\"cache_creation_input_tokens\":4}}}\n\n"),
+			payload: []byte(`data: {"type":"message_start","message":{"usage":{"input_tokens":9,"output_tokens":8,"cache_creation_input_tokens":4}}}` + "\n\n"),
 			err:     io.ErrUnexpectedEOF,
 		},
 	}}
@@ -155,6 +155,7 @@ func TestGatewayService_Forward_StreamReadErrorAfterOutputPreservesPartialUsage(
 	require.Contains(t, err.Error(), "stream read error")
 	require.NotNil(t, result, "已写出内容后的读错误必须保留部分 usage")
 	require.Equal(t, 9, result.Usage.InputTokens)
+	require.Equal(t, 8, result.Usage.OutputTokens)
 	require.Equal(t, 4, result.Usage.CacheCreationInputTokens)
 }
 
@@ -317,9 +318,8 @@ func TestGatewayService_AnthropicAPIKeyPassthrough_ForwardStreamMissingTerminalP
 	}
 
 	upstreamSSE := strings.Join([]string{
-		`data: {"type":"message_start","message":{"usage":{"input_tokens":9,"cache_read_input_tokens":2}}}`,
+		`data: {"type":"message_start","message":{"usage":{"input_tokens":9,"output_tokens":3,"cache_read_input_tokens":2}}}`,
 		"",
-		`data: {"type":"message_delta","usage":{"output_tokens":3}}`,
 		"",
 	}, "\n")
 	upstream := &anthropicHTTPUpstreamRecorder{resp: &http.Response{

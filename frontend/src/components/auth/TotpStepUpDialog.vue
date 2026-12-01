@@ -14,11 +14,26 @@
             {{ t('stepUp.title') }}
           </h3>
           <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
-            {{ t('stepUp.hint') }}
+            {{ t(usePasskey ? 'stepUp.passkeyHint' : 'stepUp.hint') }}
           </p>
         </div>
 
-        <div class="mb-6">
+        <div v-if="usePasskey" class="mb-6">
+          <p v-if="!passkeySupported" class="text-center text-sm text-gray-500 dark:text-gray-400">
+            {{ t('stepUp.passkeyUnsupported') }}
+          </p>
+          <button
+            v-else
+            type="button"
+            class="btn btn-primary w-full"
+            :disabled="verifying"
+            @click="verifyPasskey"
+          >
+            {{ t(verifying ? 'common.verifying' : 'stepUp.verifyWithPasskey') }}
+          </button>
+        </div>
+
+        <div v-else class="mb-6">
           <input
             ref="hiddenOtpInputRef"
             type="text"
@@ -67,11 +82,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, nextTick } from 'vue'
+import { computed, ref, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores'
-import { totpAPI } from '@/api'
-import type { StepUpController } from '@/composables/useStepUp'
+import { passkeyAPI, totpAPI } from '@/api'
+import { stepUpFailureKey, type StepUpController } from '@/composables/useStepUp'
 
 const props = defineProps<{
   controller: StepUpController
@@ -79,6 +94,8 @@ const props = defineProps<{
 
 const { t } = useI18n()
 const appStore = useAppStore()
+const usePasskey = computed(() => appStore.cachedPublicSettings?.totp_retirement_enabled === true)
+const passkeySupported = computed(() => usePasskey.value && passkeyAPI.isSupported())
 
 const verifying = ref(false)
 const code = ref<string[]>(['', '', '', '', '', ''])
@@ -91,7 +108,7 @@ watch(
   (open) => {
     if (open) {
       resetInputs()
-      nextTick(() => inputRefs.value[0]?.focus())
+      if (!usePasskey.value) nextTick(() => inputRefs.value[0]?.focus())
     }
   }
 )
@@ -100,11 +117,31 @@ watch(
 watch(
   () => code.value.join(''),
   (newCode) => {
-    if (newCode.length === 6 && !verifying.value) {
+    if (newCode.length === 6 && !usePasskey.value && !verifying.value) {
       submit(newCode)
     }
   }
 )
+
+async function verifyPasskey() {
+  if (!passkeySupported.value || verifying.value) return
+  verifying.value = true
+  try {
+    const result = await passkeyAPI.stepUp()
+    if (!result.verified) {
+      appStore.showError(t('stepUp.verifyFailed'))
+      return
+    }
+    props.controller.onVerified()
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'NotAllowedError') return
+    const key = stepUpFailureKey(error)
+    const message = (error as { message?: string } | undefined)?.message
+    appStore.showError(key ? t(key) : message || t('stepUp.verifyFailed'))
+  } finally {
+    verifying.value = false
+  }
+}
 
 async function submit(otp: string) {
   verifying.value = true

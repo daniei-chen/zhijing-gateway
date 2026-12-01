@@ -16,6 +16,7 @@ const (
 	totpLoginKeyPrefix    = "totp:login:"
 	totpAttemptsKeyPrefix = "totp:attempts:"
 	totpStepUpKeyPrefix   = "totp:stepup:"
+	passkeyStepUpPrefix   = "passkey:stepup:"
 	totpAttemptsTTL       = 15 * time.Minute
 )
 
@@ -168,4 +169,17 @@ func (c *TotpCache) HasStepUpGrant(ctx context.Context, userID int64, sessionKey
 		return false, fmt.Errorf("get step-up grant: %w", err)
 	}
 	return true, nil
+}
+
+func passkeyStepUpKey(userID int64, sessionID string) string {
+	return fmt.Sprintf("%s%d:%s", passkeyStepUpPrefix, userID, sessionID)
+}
+
+func (c *TotpCache) SetPasskeyStepUpGrant(ctx context.Context, userID int64, sessionID string, ttl time.Duration) error {
+	return c.rdb.Set(ctx, passkeyStepUpKey(userID, sessionID), "1", ttl).Err()
+}
+
+func (c *TotpCache) HasPasskeyStepUpGrant(ctx context.Context, userID int64, sessionID string) (bool, error) {
+	count, err := c.rdb.Exists(ctx, passkeyStepUpKey(userID, sessionID)).Result()
+	return count == 1, err
 }

@@ -56,7 +56,7 @@ func (s *passkeyPwRepoStub) ListByUserID(context.Context, int64) ([]PasskeyCrede
 	return nil, nil
 }
 
-func (s *passkeyPwRepoStub) Delete(context.Context, int64, int64) error {
+func (s *passkeyPwRepoStub) Delete(context.Context, int64, int64, bool) error {
 	s.deleteCalled = true
 	return nil
 }

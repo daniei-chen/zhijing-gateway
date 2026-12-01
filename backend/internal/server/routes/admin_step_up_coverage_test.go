@@ -494,8 +494,8 @@ const (
 	notForcedAccountWrite  = "不拦（残留风险）：上游账号/代理的创建与凭据改写；要改变流量走向还需再配合分组调度，本 PR 未纳入，已报 owner 决定"
 	notForcedDiagnostic    = "不拦：连通性/配置探测与预览，只回报结果"
 	notForcedPolicyTuning  = "不拦：策略/限流/告警/日志级别调参，不改凭据、不迁资金、不销毁证据"
-	notForcedBootstrap     = "不拦：TOTP 引导通道 —— totp_enabled 关闭时 PUT /admin/settings 是唯一能打开 TOTP 的入口；关闭 step-up 本身已由 handler 内 EnforceStepUpAlways 强制"
-	notForcedSeparateGate  = "不拦（本门）：已由独立硬门强制 step-up —— /system/update 走 #27 三重门，/audit-logs/clear 走 handler 内现场 TOTP"
+	notForcedBootstrap     = "不拦：保留身份验证引导通道；关闭 step-up 由 handler 内 EnforceStepUpAlways 强制"
+	notForcedSeparateGate  = "不拦（本门）：/system/update 走 #27 三重门，/audit-logs/clear 由 handler 对每次清空单独验证身份"
 	notForcedEvidenceWeak  = "不拦（残留风险）：削弱证据采集或清理单条误报，不销毁已有证据；列入后续 body 级条件强制"
 )
 

@@ -164,7 +164,7 @@ func registerAuditLogRoutes(admin *gin.RouterGroup, h *handler.Handlers, _ middl
 	{
 		auditLogs.GET("", h.Admin.AuditLog.List)
 		auditLogs.GET("/:id", h.Admin.AuditLog.Get)
-		// 清空需现场 TOTP 校验（在 handler 内强制），不复用 step-up sudo 窗口
+		// 每次清空都由 handler 单独复核身份，不复用 step-up 授权。
 		auditLogs.POST("/clear", h.Admin.AuditLog.Clear)
 	}
 }

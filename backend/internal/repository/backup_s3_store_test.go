@@ -14,6 +14,12 @@ import (
 )
 
 func TestS3BackupStore_UploadFile(t *testing.T) {
+	// The loopback fixture uses explicit test credentials. Keep workstation
+	// and managed-environment profiles out of AWS SDK config resolution.
+	t.Setenv("AWS_PROFILE", "")
+	t.Setenv("AWS_DEFAULT_PROFILE", "")
+	t.Setenv("AWS_CONFIG_FILE", os.DevNull)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", os.DevNull)
 	var received []byte
 	var receivedLength int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -63,6 +63,7 @@ type GitHubReleaseClient interface {
 type UpdateService struct {
 	cache          UpdateCache
 	githubClient   GitHubReleaseClient
+	upstream       *UpstreamUpdateService
 	currentVersion string
 	buildType      string // "source" for manual builds, "release" for CI builds
 }
@@ -72,9 +73,16 @@ func NewUpdateService(cache UpdateCache, githubClient GitHubReleaseClient, versi
 	return &UpdateService{
 		cache:          cache,
 		githubClient:   githubClient,
+		upstream:       NewUpstreamUpdateService(githubClient),
 		currentVersion: version,
 		buildType:      buildType,
 	}
+}
+
+// CheckUpstream returns read-only release information for the console.
+// Update and rollback continue to resolve assets from the fork only.
+func (s *UpdateService) CheckUpstream(ctx context.Context, force bool) UpstreamUpdateInfo {
+	return s.upstream.Check(ctx, force)
 }
 
 // UpdateInfo contains update information

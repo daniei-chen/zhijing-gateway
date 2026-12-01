@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"strings"
 
 	"github.com/daniei-chen/zhijing-gateway/internal/service"
 
@@ -31,6 +33,12 @@ type stepUpGrantChecker interface {
 	HasStepUpGrant(ctx context.Context, userID int64, sessionKey string) (bool, error)
 }
 
+type passkeyStepUpChecker interface {
+	PasskeyStepUpEnabled() bool
+	HasPasskeyStepUpCredentials(ctx context.Context, userID int64) (bool, error)
+	HasPasskeyStepUpGrant(ctx context.Context, userID int64, sessionID string) (bool, error)
+}
+
 // stepUpUserReader 抽象用户读取能力（检查 TOTP 是否启用）。
 type stepUpUserReader interface {
 	GetByID(ctx context.Context, id int64) (*service.User, error)
@@ -50,37 +58,34 @@ func StepUpSessionKey(c *gin.Context, userID int64) string {
 	return fmt.Sprintf("u%d", userID)
 }
 
-// NewStepUpAuthMiddleware 创建敏感操作 step-up 2FA 门控中间件。
-//
-// 功能开关 step_up_enabled（默认关闭）关闭时中间件直接放行，行为与门控引入前一致。
-// 开启时的通过条件（全部满足）：
-//  1. 必须是 JWT 认证的真人会话——admin API key（机器凭证）一律拒绝
-//  2. 当前用户已启用 TOTP（未启用则拒绝并提示先启用 2FA）
-//  3. 当前会话在有效期内完成过 TOTP step-up 验证（POST /api/v1/user/totp/step-up）
-//
-// 失败响应使用可区分的错误码，前端据此弹出 TOTP 验证对话框后重试。
+// PasskeyStepUpSessionID uses the authenticated refresh-token family ID.
+// Unlike legacy TOTP, it never falls back to a user-wide grant key.
+func PasskeyStepUpSessionID(c *gin.Context) string {
+	id := c.GetString(ContextKeySessionID)
+	if strings.TrimSpace(id) == "" {
+		return ""
+	}
+	return id
+}
+
+// NewStepUpAuthMiddleware verifies the configured second factor on sensitive
+// operations when settings.step_up_enabled is set.
 func NewStepUpAuthMiddleware(
 	totpService *service.TotpService,
 	userService *service.UserService,
 	settingService *service.SettingService,
 ) StepUpAuthMiddleware {
-	return StepUpAuthMiddleware(stepUpAuth(totpService, userService, stepUpSettingsOrNil(settingService)))
+	return StepUpAuthMiddleware(stepUpAuth(stepUpGrantOrNil(totpService), stepUpUserOrNil(userService), stepUpSettingsOrNil(settingService)))
 }
 
-// NewForcedStepUpAuthMiddleware 创建不读取 settings.step_up_enabled 的强制 step-up 门控。
-//
-// 判定与 NewStepUpAuthMiddleware 完全一致（同一个 enforceStepUpWithReason），唯一区别是
-// settings 传 nil：全局开关关闭时，挂在它上面的端点仍然要求「本人已启用 TOTP + 本会话完成过
-// step-up」。只用于一次调用即可造成服务替换、凭据外泄、权限提升、资金流失或不可逆销毁
-// 审计证据的端点；其余端点继续由全局开关决定，否则默认关闭的产品行为会被整体改掉。
-//
-// 升级代价（必读）：默认部署 totp_enabled 同样是 false，管理员未绑定 TOTP 时这些端点一律
-// 返回 STEP_UP_TOTP_NOT_ENABLED —— 即「先开 TOTP 功能并给管理员绑定，才能继续用这些功能」。
+// NewForcedStepUpAuthMiddleware always verifies the configured second factor.
+// Use it for endpoints that expose credentials, elevate privileges, move funds
+// or make irreversible changes.
 func NewForcedStepUpAuthMiddleware(
 	totpService *service.TotpService,
 	userService *service.UserService,
 ) ForcedStepUpAuthMiddleware {
-	return ForcedStepUpAuthMiddleware(forcedStepUpAuth(totpService, userService))
+	return ForcedStepUpAuthMiddleware(forcedStepUpAuth(stepUpGrantOrNil(totpService), stepUpUserOrNil(userService)))
 }
 
 // forcedStepUpAuth 与 stepUpAuth 共用判定，只把 settings 固定为 nil（fail-closed）。
@@ -91,7 +96,7 @@ func forcedStepUpAuth(grantChecker stepUpGrantChecker, userReader stepUpUserRead
 		if !granted {
 			result = auditForcedStepUpDenied
 		}
-		// 审计中间件在链路返回后读取这些字段：拒绝原因（机器凭证/未绑定 TOTP/无授权窗口）
+		// 审计中间件在链路返回后读取这些字段：拒绝原因（机器凭证/未配置验证方式/无授权窗口）
 		// 是事后区分「脚本用错凭证」和「会话被劫持」的唯一线索。
 		SetAuditExtra(c, map[string]any{
 			auditExtraForcedStepUpResult: result,
@@ -136,7 +141,7 @@ func EnforceStepUp(
 	userService *service.UserService,
 	settingService *service.SettingService,
 ) bool {
-	return enforceStepUp(c, totpService, userService, stepUpSettingsOrNil(settingService))
+	return enforceStepUp(c, stepUpGrantOrNil(totpService), stepUpUserOrNil(userService), stepUpSettingsOrNil(settingService))
 }
 
 // EnforceStepUpAlways 与 EnforceStepUp 语义相同但不读取功能开关，无条件执行门控。
@@ -147,7 +152,7 @@ func EnforceStepUpAlways(
 	totpService *service.TotpService,
 	userService *service.UserService,
 ) bool {
-	return enforceStepUp(c, totpService, userService, nil)
+	return enforceStepUp(c, stepUpGrantOrNil(totpService), stepUpUserOrNil(userService), nil)
 }
 
 // MachineCredentialReason allowlists interactive browser sessions: the user
@@ -192,9 +197,16 @@ func enforceStepUpWithReason(c *gin.Context, grantChecker stepUpGrantChecker, us
 		AbortWithError(c, 401, "UNAUTHORIZED", "Authorization required")
 		return false, "UNAUTHORIZED"
 	}
+	if passkeys, ok := grantChecker.(passkeyStepUpChecker); ok && passkeys.PasskeyStepUpEnabled() {
+		return enforcePasskeyStepUp(c, passkeys, subject.UserID)
+	}
+	if grantChecker == nil || userReader == nil {
+		AbortWithError(c, http.StatusServiceUnavailable, "STEP_UP_UNAVAILABLE", "Step-up verification service unavailable")
+		return false, "STEP_UP_UNAVAILABLE"
+	}
 
 	user, err := userReader.GetByID(c.Request.Context(), subject.UserID)
-	if err != nil {
+	if err != nil || user == nil {
 		AbortWithError(c, 500, "INTERNAL_ERROR", "Failed to load user")
 		return false, "INTERNAL_ERROR"
 	}
@@ -217,5 +229,33 @@ func enforceStepUpWithReason(c *gin.Context, grantChecker stepUpGrantChecker, us
 		return false, "STEP_UP_REQUIRED"
 	}
 
+	return true, ""
+}
+
+func enforcePasskeyStepUp(c *gin.Context, checker passkeyStepUpChecker, userID int64) (bool, string) {
+	sessionID := PasskeyStepUpSessionID(c)
+	if sessionID == "" {
+		AbortWithError(c, http.StatusForbidden, "STEP_UP_SESSION_REQUIRED", "Sign in again to verify this operation with a passkey")
+		return false, "STEP_UP_SESSION_REQUIRED"
+	}
+	ctx := c.Request.Context()
+	enrolled, err := checker.HasPasskeyStepUpCredentials(ctx, userID)
+	if err != nil {
+		AbortWithError(c, http.StatusServiceUnavailable, "STEP_UP_UNAVAILABLE", "Step-up verification service unavailable")
+		return false, "STEP_UP_UNAVAILABLE"
+	}
+	if !enrolled {
+		AbortWithError(c, http.StatusForbidden, "STEP_UP_PASSKEY_NOT_ENROLLED", "Add a passkey to your account before verifying this operation")
+		return false, "STEP_UP_PASSKEY_NOT_ENROLLED"
+	}
+	granted, err := checker.HasPasskeyStepUpGrant(ctx, userID, sessionID)
+	if err != nil {
+		AbortWithError(c, http.StatusServiceUnavailable, "STEP_UP_UNAVAILABLE", "Step-up verification service unavailable")
+		return false, "STEP_UP_UNAVAILABLE"
+	}
+	if !granted {
+		AbortWithError(c, http.StatusForbidden, "STEP_UP_REQUIRED", "This operation requires recent passkey verification")
+		return false, "STEP_UP_REQUIRED"
+	}
 	return true, ""
 }

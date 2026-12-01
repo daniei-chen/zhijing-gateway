@@ -249,6 +249,7 @@ export default {
     errors: {
       USER_NOT_ACTIVE: '账号已被禁用',
       EMAIL_BLOCKED: '该邮箱不允许注册，请更换其他邮箱。',
+      PASSKEY_LOGIN_REQUIRED: '此账户已切换至通行密钥，请选择「使用 Passkey 登录」继续。',
     },
     registrationFailed: '注册失败，请重试。',
     emailDomainRegistrationLimit:
@@ -451,9 +452,15 @@ export default {
   stepUp: {
     title: '需要二次验证',
     hint: '请输入身份验证器应用中的 6 位验证码以继续此敏感操作。',
+    passkeyHint: '使用通行密钥验证身份后，即可继续此敏感操作。',
+    verifyWithPasskey: '使用通行密钥验证',
+    passkeyUnsupported: '此浏览器无法验证通行密钥，请换用支持通行密钥的浏览器。',
     verifyFailed: '验证失败，请重试',
     notEnabled: '此操作需要开启二次验证，请先在个人资料中启用 TOTP。',
-    adminApiKeyForbidden: '管理 API Key 无法执行此操作，请使用已通过二次验证的管理员会话。'
+    passkeyNotEnrolled: '请先在个人资料中添加通行密钥，再执行此操作。',
+    signInAgain: '请退出并重新登录后再验证此会话。',
+    adminApiKeyForbidden: '管理 API Key 无法执行此操作，请使用已通过二次验证的管理员会话。',
+    machineCredentialForbidden: '请在浏览器中登录管理员账号后执行此操作。'
   },
 
   // Dashboard

@@ -10,7 +10,7 @@
         </p>
       </div>
       <button
-        v-if="enabled && supported && !showAddForm"
+        v-if="enabled && supported && !showAddForm && (!retireTotp || migrationStatus)"
         type="button"
         class="btn btn-primary"
         :disabled="busy"
@@ -27,6 +27,54 @@
       <div v-if="enabled && !supported" class="mb-5 text-sm text-amber-600 dark:text-amber-400">
         {{ t('profile.passkey.unsupported') }}
       </div>
+      <div
+        v-if="retireTotp && migrationStatusFailed"
+        class="mb-5 flex flex-wrap items-center justify-between gap-3 text-sm text-amber-700 dark:text-amber-400"
+      >
+        <p>{{ t('profile.passkey.migrationLoadFailed') }}</p>
+        <button type="button" class="btn btn-secondary btn-sm" @click="loadMigrationStatus">
+          {{ t('profile.passkey.retryStatus') }}
+        </button>
+      </div>
+      <div
+        v-if="migrationRequired"
+        class="mb-5 space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300"
+      >
+        <h3 class="font-semibold">{{ t('profile.passkey.migrationTitle') }}</h3>
+        <p>{{ t('profile.passkey.migrationHint') }}</p>
+        <p v-if="!loading && credentials.length === 0">{{ t('profile.passkey.migrationAddFirst') }}</p>
+        <form
+          v-if="supported && enabled && credentials.length > 0"
+          class="flex flex-wrap items-end gap-3"
+          @submit.prevent="migrateTotp"
+        >
+          <div>
+            <label for="passkey-migrate-code" class="input-label">
+              {{ t('profile.passkey.migrationCode') }}
+            </label>
+            <input
+              id="passkey-migrate-code"
+              v-model.trim="migrationCode"
+              type="text"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              maxlength="6"
+              class="input"
+              :disabled="busy"
+            />
+          </div>
+          <button
+            type="submit"
+            class="btn btn-primary"
+            :disabled="busy || !isTotpCode(migrationCode)"
+          >
+            {{ t('profile.passkey.migrate') }}
+          </button>
+        </form>
+      </div>
+      <p v-else-if="passkeyRequired" class="mb-5 text-sm text-gray-500 dark:text-gray-400">
+        {{ t('profile.passkey.migrationCompleteHint') }}
+      </p>
       <div>
         <form
           v-if="enabled && supported && showAddForm"
@@ -45,7 +93,22 @@
                 autofocus
               />
             </div>
-            <div>
+            <div v-if="migrationRequired">
+              <label for="passkey-add-code" class="input-label">{{
+                t('profile.passkey.migrationCode')
+              }}</label>
+              <input
+                id="passkey-add-code"
+                v-model.trim="newTotpCode"
+                type="text"
+                inputmode="numeric"
+                autocomplete="one-time-code"
+                maxlength="6"
+                class="input"
+                :disabled="busy"
+              />
+            </div>
+            <div v-else-if="!passkeyRequired">
               <label for="passkey-add-password" class="input-label">{{
                 t('profile.currentPassword')
               }}</label>
@@ -58,12 +121,15 @@
                 :placeholder="t('profile.passkey.passwordPlaceholder')"
               />
             </div>
+            <p v-else class="self-end text-sm text-gray-500 dark:text-gray-400">
+              {{ t('profile.passkey.existingPasskeyRequired') }}
+            </p>
           </div>
           <div class="flex justify-end gap-2">
             <button type="button" class="btn btn-secondary" :disabled="busy" @click="cancelAdd">
               {{ t('common.cancel') }}
             </button>
-            <button type="submit" class="btn btn-primary" :disabled="busy || newPassword.length === 0">
+            <button type="submit" class="btn btn-primary" :disabled="busy || !canAddPasskey">
               {{ busy ? t('common.processing') : t('profile.passkey.continue') }}
             </button>
           </div>
@@ -118,7 +184,7 @@
               <button
                 type="button"
                 class="btn btn-ghost btn-sm text-red-600 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950/30"
-                :disabled="busy"
+                :disabled="busy || (passkeyRequired && credentials.length === 1)"
                 @click="deletePasskey(credential)"
               >
                 {{ t('common.delete') }}
@@ -129,7 +195,6 @@
       </div>
     </div>
 
-    <!-- 删除确认：吊销凭据需验证当前密码，防止被窃会话静默移除 Passkey -->
     <div v-if="deleteTarget" class="fixed inset-0 z-50 overflow-y-auto">
       <div class="flex min-h-full items-center justify-center p-4">
         <div class="fixed inset-0 bg-black/50 transition-opacity" @click="closeDeleteDialog"></div>
@@ -143,7 +208,10 @@
             {{ t('profile.passkey.deleteConfirm', { name: deleteTarget.name }) }}
           </p>
           <form class="mt-4 space-y-4" @submit.prevent="confirmDelete">
-            <div>
+            <p v-if="passkeyRequired" class="text-sm text-gray-500 dark:text-gray-400">
+              {{ t('profile.passkey.existingPasskeyRequired') }}
+            </p>
+            <div v-else>
               <label for="passkey-delete-password" class="input-label">{{
                 t('profile.currentPassword')
               }}</label>
@@ -164,7 +232,7 @@
               <button
                 type="submit"
                 class="btn btn-danger"
-                :disabled="busy || deletePassword.length === 0"
+                :disabled="busy || (!passkeyRequired && deletePassword.length === 0)"
               >
                 {{ busy ? t('common.processing') : t('common.delete') }}
               </button>
@@ -177,31 +245,65 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { passkeyAPI, type PasskeyCredentialSummary } from '@/api'
+import { useRouter } from 'vue-router'
+import { passkeyAPI, totpAPI, type PasskeyCredentialSummary } from '@/api'
 import { Icon } from '@/components/icons'
 import { useAppStore } from '@/stores/app'
+import { useAuthStore } from '@/stores/auth'
+import type { TotpStatus } from '@/types'
+import { extractApiErrorMessage } from '@/utils/apiError'
 
-const props = defineProps<{ enabled: boolean }>()
+const props = defineProps<{ enabled: boolean; retireTotp?: boolean }>()
 
 const { t } = useI18n()
 const appStore = useAppStore()
+const authStore = useAuthStore()
+const router = useRouter()
 const supported = passkeyAPI.isSupported()
 const loading = ref(false)
 const busy = ref(false)
 const showAddForm = ref(false)
 const newName = ref('')
 const newPassword = ref('')
+const newTotpCode = ref('')
+const migrationCode = ref('')
+const migrationStatus = ref<TotpStatus | null>(null)
+const migrationStatusFailed = ref(false)
 const deleteTarget = ref<PasskeyCredentialSummary | null>(null)
 const deletePassword = ref('')
 const credentials = ref<PasskeyCredentialSummary[]>([])
 
-// apiClient 拦截器把错误规范化为 { code, reason, message }；
-// 透出后端消息（如密码错误），否则回退到通用文案。
+const migrationRequired = computed(() => props.retireTotp && migrationStatus.value?.migration_required === true)
+const passkeyRequired = computed(() => migrationStatus.value?.passkey_required === true)
+const canAddPasskey = computed(() => {
+  if (migrationRequired.value) return isTotpCode(newTotpCode.value)
+  return passkeyRequired.value || newPassword.value.length > 0
+})
+
+function isTotpCode(value: string): boolean {
+  return /^\d{6}$/.test(value)
+}
+
 function extractErrorMessage(error: unknown, fallback: string): string {
-  const message = (error as { message?: string }).message
-  return typeof message === 'string' && message.length > 0 ? message : fallback
+  return extractApiErrorMessage(error, fallback, {
+    PASSKEY_LAST_REQUIRED: t('profile.passkey.lastRequired'),
+    PASSKEY_STEP_UP_REQUIRED: t('profile.passkey.existingPasskeyRequired'),
+    TOTP_RETIREMENT_ACTIVE: t('profile.passkey.migrationTitle'),
+    TOTP_INVALID_CODE: t('auth.invalidCode')
+  })
+}
+
+async function loadMigrationStatus(): Promise<void> {
+  migrationStatus.value = null
+  migrationStatusFailed.value = false
+  if (!props.retireTotp) return
+  try {
+    migrationStatus.value = await totpAPI.getStatus()
+  } catch {
+    migrationStatusFailed.value = true
+  }
 }
 
 async function loadCredentials(): Promise<void> {
@@ -225,10 +327,17 @@ async function loadCredentials(): Promise<void> {
 }
 
 async function addPasskey(): Promise<void> {
-  if (newPassword.value.length === 0) return
+  if (busy.value || !canAddPasskey.value) return
   busy.value = true
   try {
-    await passkeyAPI.register(newName.value.trim(), newPassword.value)
+    if (migrationRequired.value) {
+      await passkeyAPI.registerForMigration(newName.value.trim(), newTotpCode.value)
+    } else if (passkeyRequired.value) {
+      await passkeyAPI.stepUp()
+      await passkeyAPI.register(newName.value.trim(), '')
+    } else {
+      await passkeyAPI.register(newName.value.trim(), newPassword.value)
+    }
     appStore.showSuccess(t('profile.passkey.added'))
     cancelAdd()
     await loadCredentials()
@@ -245,6 +354,26 @@ function cancelAdd(): void {
   showAddForm.value = false
   newName.value = ''
   newPassword.value = ''
+  newTotpCode.value = ''
+}
+
+async function migrateTotp(): Promise<void> {
+  if (busy.value || !migrationRequired.value || !isTotpCode(migrationCode.value)) return
+  busy.value = true
+  try {
+    await passkeyAPI.migrateTotp(migrationCode.value)
+    await authStore.logout()
+    await router.replace('/login')
+    appStore.showSuccess(t('profile.passkey.migrated'))
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === 'NotAllowedError')) {
+      appStore.showError(extractErrorMessage(error, t('profile.passkey.migrationFailed')))
+    }
+  } finally {
+    busy.value = false
+    migrationCode.value = ''
+  }
+
 }
 
 async function renamePasskey(credential: PasskeyCredentialSummary): Promise<void> {
@@ -268,22 +397,31 @@ function deletePasskey(credential: PasskeyCredentialSummary): void {
 }
 
 function closeDeleteDialog(): void {
+  if (busy.value) return
+  resetDeleteDialog()
+}
+
+function resetDeleteDialog(): void {
   deleteTarget.value = null
   deletePassword.value = ''
 }
 
 async function confirmDelete(): Promise<void> {
   const credential = deleteTarget.value
-  if (!credential || deletePassword.value.length === 0) return
+  if (busy.value || !credential || (!passkeyRequired.value && deletePassword.value.length === 0)) return
   busy.value = true
   try {
-    await passkeyAPI.remove(credential.id, deletePassword.value)
+    if (passkeyRequired.value) {
+      await passkeyAPI.stepUp()
+    }
+    await passkeyAPI.remove(credential.id, passkeyRequired.value ? '' : deletePassword.value)
     credentials.value = credentials.value.filter((item) => item.id !== credential.id)
     appStore.showSuccess(t('profile.passkey.deleted'))
-    closeDeleteDialog()
+    resetDeleteDialog()
   } catch (error) {
-    // 密码错误等失败保持对话框打开，允许重试
-    appStore.showError(extractErrorMessage(error, t('profile.passkey.deleteFailed')))
+    if (!(error instanceof DOMException && error.name === 'NotAllowedError')) {
+      appStore.showError(extractErrorMessage(error, t('profile.passkey.deleteFailed')))
+    }
   } finally {
     busy.value = false
   }
@@ -304,4 +442,6 @@ watch(
   },
   { immediate: true }
 )
+
+watch(() => props.retireTotp, () => { void loadMigrationStatus() }, { immediate: true })
 </script>

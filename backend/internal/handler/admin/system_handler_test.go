@@ -22,6 +22,8 @@ type systemHandlerUpdateServiceStub struct {
 	updateInfo            *service.UpdateInfo
 	checkErr              error
 	checkForces           []bool
+	upstreamInfo          service.UpstreamUpdateInfo
+	upstreamForces        []bool
 	performCall           int
 	performCtxErr         error
 	performHasDeadline    bool
@@ -39,6 +41,11 @@ type systemHandlerUpdateServiceStub struct {
 func (s *systemHandlerUpdateServiceStub) CheckUpdate(_ context.Context, force bool) (*service.UpdateInfo, error) {
 	s.checkForces = append(s.checkForces, force)
 	return s.updateInfo, s.checkErr
+}
+
+func (s *systemHandlerUpdateServiceStub) CheckUpstream(_ context.Context, force bool) service.UpstreamUpdateInfo {
+	s.upstreamForces = append(s.upstreamForces, force)
+	return s.upstreamInfo
 }
 
 func (s *systemHandlerUpdateServiceStub) PerformUpdate(ctx context.Context) error {
@@ -101,7 +108,40 @@ func newSystemHandlerTestRouter(t *testing.T, updateSvc *systemHandlerUpdateServ
 	router.POST("/api/v1/admin/system/update", handler.PerformUpdate)
 	router.POST("/api/v1/admin/system/rollback", handler.Rollback)
 	router.GET("/api/v1/admin/system/rollback-versions", handler.GetRollbackVersions)
+	router.GET("/api/v1/admin/system/check-updates", handler.CheckUpdates)
 	return router
+}
+
+func TestSystemHandlerCheckUpdatesSeparatesUpstreamAndLocal(t *testing.T) {
+	gap := 5
+	updateSvc := &systemHandlerUpdateServiceStub{
+		updateInfo: &service.UpdateInfo{
+			CurrentVersion: "0.1.47",
+			LatestVersion:  "0.1.47",
+		},
+		upstreamInfo: service.UpstreamUpdateInfo{
+			BaselineVersion: "0.2.21",
+			LatestVersion:   "0.2.26",
+			Status:          "behind",
+			ReleaseGap:      &gap,
+		},
+	}
+	router := newSystemHandlerTestRouter(t, updateSvc, newMemoryIdempotencyRepoStub())
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/admin/system/check-updates?force=true", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var body struct {
+		Data struct {
+			service.UpdateInfo
+			Upstream service.UpstreamUpdateInfo `json:"upstream"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.Equal(t, "0.1.47", body.Data.LatestVersion)
+	require.False(t, body.Data.HasUpdate)
+	require.Nil(t, body.Data.ReleaseInfo)
+	require.Equal(t, updateSvc.upstreamInfo, body.Data.Upstream)
+	require.Equal(t, []bool{true}, updateSvc.upstreamForces)
 }
 
 func requireSystemLockStatus(t *testing.T, repo *memoryIdempotencyRepoStub, wantStatus string) {
