@@ -57,6 +57,11 @@ type systemUpdateService interface {
 
 // NewSystemHandler creates a new SystemHandler
 func NewSystemHandler(updateSvc systemUpdateService, lockSvc *service.SystemOperationLockService) *SystemHandler {
+	// The application wiring passes a concrete *UpdateService. Normalize an
+	// absent dependency before it is stored as a typed-nil interface.
+	if svc, ok := updateSvc.(*service.UpdateService); ok && svc == nil {
+		updateSvc = nil
+	}
 	return &SystemHandler{
 		updateSvc: updateSvc,
 		lockSvc:   lockSvc,
@@ -92,8 +97,13 @@ func (h *SystemHandler) GetVersion(c *gin.Context) {
 // CheckUpdates checks for available updates
 // GET /api/v1/admin/system/check-updates
 func (h *SystemHandler) CheckUpdates(c *gin.Context) {
+	if h == nil || h.updateSvc == nil {
+		response.Error(c, http.StatusServiceUnavailable, "Version information unavailable")
+		return
+	}
 	force := c.Query("force") == "true"
-	ctx := c.Request.Context()
+	ctx, cancel := context.WithCancel(c.Request.Context())
+	defer cancel()
 	upstream := make(chan service.UpstreamUpdateInfo, 1)
 	go func() { upstream <- h.updateSvc.CheckUpstream(ctx, force) }()
 	info, err := h.updateSvc.CheckUpdate(ctx, force)

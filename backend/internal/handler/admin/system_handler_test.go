@@ -144,6 +144,26 @@ func TestSystemHandlerCheckUpdatesSeparatesUpstreamAndLocal(t *testing.T) {
 	require.Equal(t, []bool{true}, updateSvc.upstreamForces)
 }
 
+func TestSystemHandlerCheckUpdatesWithoutUpdateService(t *testing.T) {
+	tests := []struct {
+		name    string
+		handler *SystemHandler
+	}{
+		{name: "unconfigured handler", handler: &SystemHandler{}},
+		{name: "nil concrete service from wiring", handler: NewSystemHandler((*service.UpdateService)(nil), nil)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			router := gin.New()
+			router.GET("/api/v1/admin/system/check-updates", tt.handler.CheckUpdates)
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/admin/system/check-updates", nil))
+			require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+			require.Contains(t, rec.Body.String(), "Version information unavailable")
+		})
+	}
+}
+
 func requireSystemLockStatus(t *testing.T, repo *memoryIdempotencyRepoStub, wantStatus string) {
 	t.Helper()
 	repo.mu.Lock()
