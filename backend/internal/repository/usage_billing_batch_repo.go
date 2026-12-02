@@ -348,14 +348,21 @@ func applyUsageBillingBatchBalance(ctx context.Context, tx *sql.Tx, userID int64
 		return nil
 	}
 
-	var newBalance decimal.Decimal
+	var previousBalance, newBalance decimal.Decimal
 	err := tx.QueryRowContext(ctx, `
-		UPDATE users
-		SET balance = balance - $1,
+		WITH prev AS (
+			SELECT id, balance
+			FROM users
+			WHERE id = $2 AND deleted_at IS NULL
+			FOR UPDATE
+		)
+		UPDATE users u
+		SET balance = GREATEST(prev.balance - $1, 0),
 			updated_at = NOW()
-		WHERE id = $2 AND deleted_at IS NULL
-		RETURNING balance
-	`, group.sum, userID).Scan(&newBalance)
+		FROM prev
+		WHERE u.id = prev.id
+		RETURNING prev.balance, u.balance
+	`, group.sum, userID).Scan(&previousBalance, &newBalance)
 	if errors.Is(err, sql.ErrNoRows) {
 		return service.ErrUserNotFound
 	}
@@ -363,11 +370,26 @@ func applyUsageBillingBatchBalance(ctx context.Context, tx *sql.Tx, userID int64
 		return err
 	}
 
-	running := newBalance.Add(group.sum)
+	running := previousBalance
 	for _, i := range group.indexes {
 		cost := usageBillingAmount(cmds[i].BalanceCost)
 		sufficient := running.GreaterThanOrEqual(cost)
-		running = running.Sub(cost)
+		nextBalance := running.Sub(cost)
+		if nextBalance.IsNegative() {
+			shortfall := cost.Sub(running)
+			nextBalance = decimal.Zero
+			if err := recordUsageBillingBalanceShortfall(
+				ctx,
+				tx,
+				cmds[i],
+				running.InexactFloat64(),
+				nextBalance.InexactFloat64(),
+				shortfall.InexactFloat64(),
+			); err != nil {
+				return err
+			}
+		}
+		running = nextBalance
 		balance := running.InexactFloat64()
 		outcomes[i].Result.NewBalance = &balance
 		outcomes[i].Result.BalanceOverdrafted = !sufficient
