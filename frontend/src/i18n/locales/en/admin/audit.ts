@@ -43,8 +43,8 @@ export default {
     clearConfirm: {
       title: 'Clear All Audit Logs',
       message: 'This permanently deletes all audit logs and cannot be undone. The clear action itself is recorded. Continue?',
-      totpTitle: 'Enter Two-Factor Code',
-      totpHint: 'Clearing audit logs requires a fresh TOTP verification.',
+      passwordTitle: 'Verify your current password',
+      passwordHint: 'Enter your current password to verify this audit log clearance.',
       passkeyTitle: 'Verify with Passkey',
       passkeyHint: 'Use a passkey to verify your identity before permanently clearing the audit logs.',
       verifyAndClear: 'Verify and Clear Logs',

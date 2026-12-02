@@ -240,60 +240,6 @@ func (r *passkeyRepository) Delete(
 	return nil
 }
 
-func (r *passkeyRepository) MigrateTotp(
-	ctx context.Context,
-	userID int64,
-	expectedEncryptedTOTP string,
-	credentialID []byte,
-) error {
-	if expectedEncryptedTOTP == "" || len(credentialID) == 0 {
-		return service.ErrPasskeyVerify
-	}
-	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
-	if err != nil {
-		return fmt.Errorf("begin TOTP retirement: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	required, err := lockPasskeyUser(ctx, tx, userID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return service.ErrPasskeyVerify
-	}
-	if err != nil {
-		return err
-	}
-	if required {
-		return service.ErrPasskeyVerify
-	}
-	// In READ COMMITTED this statement sees credential changes committed before
-	// we acquired the user lock. Delete cannot remove the credential while held.
-	result, err := tx.ExecContext(ctx, `
-		UPDATE users
-		SET passkey_required = TRUE, totp_enabled = FALSE,
-		    totp_secret_encrypted = NULL, totp_enabled_at = NULL,
-		    token_version = token_version + 1, updated_at = NOW()
-		WHERE id = $1 AND totp_enabled AND totp_secret_encrypted = $2 AND status = $4
-		  AND EXISTS (
-		      SELECT 1 FROM passkey_credentials WHERE user_id = $1 AND credential_id = $3
-		  )
-	`, userID, expectedEncryptedTOTP, credentialID, service.StatusActive)
-	if err != nil {
-		return fmt.Errorf("retire TOTP: %w", err)
-	}
-	if err := requirePasskeyAffected(result); err != nil {
-		if errors.Is(err, service.ErrPasskeyNotFound) {
-			return service.ErrPasskeyVerify
-		}
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit TOTP retirement: %w", err)
-	}
-	return nil
-}
-
-// A single user row lock serializes retirement and credential writes affecting
-// which credentials the account can use to sign in.
 func lockPasskeyUser(ctx context.Context, tx *sql.Tx, userID int64) (bool, error) {
 	var required bool
 	err := tx.QueryRowContext(ctx, `

@@ -127,9 +127,9 @@ tools/upstream-diff.sh --upstream ~/.capy/work/upstream-sub2api --baseline v0.2.
 
 上游 [`418bcedb`](https://github.com/Wei-Shaw/sub2api/commit/418bcedbbd1538b504c35011f627a628758e987b) 修复第三方首登表单与后端的验证码要求不一致。用户现在始终可取得并提交该流程强制要求的邮件验证码，普通注册页沿用全局设置。
 
-验证码 App 逐账户迁移到通行密钥是本地行为。Sub2API `v0.2.26` 仍提供 TOTP 注册与验证接口（`backend/internal/server/routes/user.go`），因此这是应保留的本地差异。同步认证相关代码时，验证已迁移账户的登录策略、迁移前账户的兼容路径，以及管理员敏感操作的会话绑定。部署步骤见 `deploy/PASSKEY_MIGRATION.md`。
+智境已下线六位验证码 App。数据库升级会关闭既有绑定的启用状态，已有密码和第三方登录凭据继续可用，通行密钥账户按其登录策略处理。管理员敏感操作使用会话绑定的密码或通行密钥复核。上游 Sub2API `v0.2.26` 的 `backend/internal/server/routes/user.go` 仍注册 TOTP 接口，智境的下线策略属于本地功能。部署行为见 [迁移说明](../deploy/PASSKEY_MIGRATION.md)。
 
-下一轮比对优先看 Antigravity 的小数配额利用率（`2e8b1ad7`）和上游账号额度耗尽后的调度（`c2f3bcfe`）。协议映射应先与 RelayKit 和本地流式回归测试对照。保留智境的更新包校验、计费与已发布 SQL 的历史校验。
+本轮回灌 Sub2API 的 [Antigravity 小数配额利用率](https://github.com/Wei-Shaw/sub2api/commit/2e8b1ad7f)、[Responses 工具调用不可重试后切换账号](https://github.com/Wei-Shaw/sub2api/commit/1d65de5ca)、[Chat 桥接补齐终止事件](https://github.com/Wei-Shaw/sub2api/commit/60793b1bd) 和 [空工具索引处理](https://github.com/Wei-Shaw/sub2api/commit/122cda989)。接入沿用智境现有页面和 API 调用。同步时保留智境的更新包校验、计费与已发布 SQL 的历史校验。
 
 管理员工作台右上角的徽标自动显示 Sub2API 最新稳定版，发现比 `v0.2.21` 基线更新的发布时会提示。仅当 GitHub 的发布列表足以核实完整区间时才显示稳定发布数量。发布标签 `v0.2.26` 与上游版本号一致，已同步的代码范围以本节记录的基线和回灌项为准。以后整体更新基线时，同步更新 `backend/internal/service/update_upstream.go` 中的 `upstreamBaselineVersion`。在线检查与现有智境更新检查共用 GitHub API 连接及 `update.proxy_url`，有出网限制的部署需允许 `api.github.com`。
 

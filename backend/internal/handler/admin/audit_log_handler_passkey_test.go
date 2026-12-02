@@ -37,7 +37,7 @@ func TestAuditLogClearDoesNotAcceptLegacyOrReusableProofsDuringRetirement(t *tes
 		wantCode  string
 		status    int
 	}{
-		{"legacy TOTP alone", `{"totp_code":"123456"}`, "browser", "PASSKEY_ASSERTION_REQUIRED", http.StatusBadRequest},
+		{"legacy TOTP alone", `{"totp_code":"123456"}`, "browser", "PASSWORD_REQUIRED", http.StatusBadRequest},
 		{"valid session required", `{"session_token":"proof","credential":{}}`, "", "STEP_UP_SESSION_REQUIRED", http.StatusForbidden},
 		{"step-up proof has different purpose", `{"session_token":"proof","credential":{}}`, "browser", "PASSKEY_SESSION_INVALID", http.StatusBadRequest},
 	} {
@@ -54,8 +54,7 @@ func TestAuditLogClearDoesNotAcceptLegacyOrReusableProofsDuringRetirement(t *tes
 				RPOrigins:     []string{"https://example.com"},
 			}}, nil, store, nil)
 			require.NoError(t, err)
-			totp := service.NewTotpService(nil, nil, nil, nil, nil, nil)
-			totp.ConfigurePasskeyStepUp(passkeys, true)
+			stepUp := service.NewStepUpService(nil, nil, passkeys)
 
 			recorder := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(recorder)
@@ -66,7 +65,7 @@ func TestAuditLogClearDoesNotAcceptLegacyOrReusableProofsDuringRetirement(t *tes
 			c.Set("auth_method", service.AuditAuthMethodJWT)
 
 			// A nil audit service also makes an accidental transition to deletion fail.
-			NewAuditLogHandler(nil, totp).Clear(c)
+			NewAuditLogHandler(nil, stepUp).Clear(c)
 			require.Equal(t, test.status, recorder.Code)
 			require.Contains(t, recorder.Body.String(), test.wantCode)
 		})

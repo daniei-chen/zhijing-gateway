@@ -177,15 +177,6 @@ func (s *SettingService) IsPasswordResetEnabled(ctx context.Context) bool {
 	return value == "true"
 }
 
-// IsTotpEnabled 检查是否启用 TOTP 双因素认证功能
-func (s *SettingService) IsTotpEnabled(ctx context.Context) bool {
-	value, err := s.settingRepo.GetValue(ctx, SettingKeyTotpEnabled)
-	if err != nil {
-		return false // 默认关闭
-	}
-	return value == "true"
-}
-
 // PasskeyEnabled reports the effective runtime switch. WebAuthn deployment
 // configuration remains the security boundary; the database setting can only
 // disable a valid configured relying party, never replace or weaken it.
@@ -193,7 +184,7 @@ func (s *SettingService) PasskeyEnabled(ctx context.Context) (bool, error) {
 	if !s.passkeyConfigured() {
 		return false, nil
 	}
-	if s.TotpRetirementEnabled() {
+	if s.PasskeySettingsLocked() {
 		return true, nil
 	}
 	value, err := s.settingRepo.GetValue(ctx, SettingKeyPasskeyEnabled)
@@ -222,10 +213,9 @@ func (s *SettingService) passkeyConfigured() bool {
 	return s != nil && s.cfg != nil && s.cfg.WebAuthn.Enabled
 }
 
-// TotpRetirementEnabled is a deployment setting. During retirement the runtime
-// switch cannot disable the only sign-in method for migrated accounts.
-func (s *SettingService) TotpRetirementEnabled() bool {
-	return s.passkeyConfigured() && s.cfg.WebAuthn.TotpRetirementEnabled
+// PasskeySettingsLocked keeps sign-in available for previously migrated accounts.
+func (s *SettingService) PasskeySettingsLocked() bool {
+	return s.passkeyConfigured() && s.cfg.WebAuthn.PasskeySettingsLocked
 }
 
 // passkeySettingEnabled must stay ANDed with passkeyConfigured: a stale
@@ -235,7 +225,7 @@ func (s *SettingService) passkeySettingEnabled(settings map[string]string) bool 
 	if !s.passkeyConfigured() {
 		return false
 	}
-	if s.TotpRetirementEnabled() {
+	if s.PasskeySettingsLocked() {
 		return true
 	}
 	value, ok := settings[SettingKeyPasskeyEnabled]
@@ -243,12 +233,6 @@ func (s *SettingService) passkeySettingEnabled(settings map[string]string) bool 
 		return true
 	}
 	return value == "true"
-}
-
-// IsTotpEncryptionKeyConfigured 检查 TOTP 加密密钥是否已手动配置
-// 只有手动配置了密钥才允许在管理后台启用 TOTP 功能
-func (s *SettingService) IsTotpEncryptionKeyConfigured() bool {
-	return s.cfg.Totp.EncryptionKeyConfigured
 }
 
 // IsSessionBindingEnabled 检查会话 IP/UA 绑定是否启用（默认关闭）。
@@ -264,7 +248,7 @@ func (s *SettingService) IsSessionBindingEnabled(ctx context.Context) bool {
 
 // IsStepUpEnabled 检查敏感操作 step-up 2FA 门控是否启用（默认关闭）。
 // 开启时账号/代理导出、备份创建/下载、S3 配置修改、提升管理员等操作
-// 要求当前会话在有效期内完成过 TOTP step-up 验证。
+// 要求当前会话在有效期内完成过 身份复核。
 func (s *SettingService) IsStepUpEnabled(ctx context.Context) bool {
 	value, err := s.settingRepo.GetValue(ctx, SettingKeyStepUpEnabled)
 	if err != nil {

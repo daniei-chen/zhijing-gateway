@@ -1062,7 +1062,7 @@ var notificationEmailEventDefinitions = map[string]NotificationEmailEventInfo{
 	NotificationEmailEventAuthVerifyCode: {
 		Event:        NotificationEmailEventAuthVerifyCode,
 		Label:        "Email verification code",
-		Description:  "Sent for registration, email binding, OAuth pending email, and TOTP verification flows.",
+		Description:  "Sent for registration, email binding and pending OAuth email verification.",
 		Category:     "auth",
 		Optional:     false,
 		Placeholders: append(append([]string{}, notificationEmailCommonPlaceholders...), "verification_code", "expires_in_minutes"),

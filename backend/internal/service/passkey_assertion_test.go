@@ -182,33 +182,6 @@ func signedPasskeyAssertion(t *testing.T, privateKey *ecdsa.PrivateKey, id []byt
 	return request
 }
 
-func TestPasskeyMigrationRegistrationBindsLegacyAccountAndBrowser(t *testing.T) {
-	ctx := context.Background()
-	user := &User{ID: 7, Email: "user@example.com", Status: StatusActive}
-	svc, _ := newPasskeyPwService(t, user)
-	store := &passkeyAssertionStore{}
-	svc.repo = &passkeyAssertionRepo{handle: []byte("passkey-test-user-handle")}
-	svc.sessions = store
-
-	_, _, err := svc.BeginTotpMigrationRegistration(ctx, user.ID, "browser-a")
-	require.ErrorIs(t, err, ErrTotpNotSetup)
-	secret := "encrypted-test-secret"
-	user.TotpEnabled, user.TotpSecretEncrypted = true, &secret
-	_, token, err := svc.BeginTotpMigrationRegistration(ctx, user.ID, "browser-a")
-	require.NoError(t, err)
-	_, err = svc.FinishRegistration(ctx, user.ID, token, "", nil)
-	require.ErrorIs(t, err, ErrPasskeySession)
-	_, token, err = svc.BeginTotpMigrationRegistration(ctx, user.ID, "browser-a")
-	require.NoError(t, err)
-	_, err = svc.FinishTotpMigrationRegistration(ctx, user.ID, "browser-b", token, "", nil)
-	require.ErrorIs(t, err, ErrPasskeySession)
-	_, token, err = svc.BeginTotpMigrationRegistration(ctx, user.ID, "browser-a")
-	require.NoError(t, err)
-	user.TotpEnabled = false
-	_, err = svc.FinishTotpMigrationRegistration(ctx, user.ID, "browser-a", token, "", nil)
-	require.ErrorIs(t, err, ErrTotpNotSetup)
-}
-
 func TestMigratedPasskeyManagementRejectsPasswordOnly(t *testing.T) {
 	ctx := context.Background()
 	user := &User{ID: 7, Email: "user@example.com", Status: StatusActive}

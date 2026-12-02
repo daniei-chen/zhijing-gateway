@@ -24,6 +24,7 @@ import (
 )
 
 var (
+	ErrPasswordRequired             = infraerrors.BadRequest("PASSWORD_REQUIRED", "password is required")
 	ErrInvalidCredentials           = infraerrors.Unauthorized("INVALID_CREDENTIALS", "invalid email or password")
 	ErrUserNotActive                = infraerrors.Forbidden("USER_NOT_ACTIVE", "user is not active")
 	ErrEmailExists                  = infraerrors.Conflict("EMAIL_EXISTS", "email already exists")

@@ -267,8 +267,7 @@ apiClient.interceptors.response.use(
       }
 
       // 强制 step-up（DAN-48）：敏感管理端点在全局开关关闭时也要求二次验证。
-      // STEP_UP_REQUIRED 弹一次全局 TOTP 对话框，成功后重试一次；_stepUpRetried 保证只重试一次。
-      // STEP_UP_TOTP_NOT_ENABLED 是「本人还没绑定 TOTP」，输码解决不了，原样抛给调用方。
+      // STEP_UP_REQUIRED 弹一次全局身份复核对话框，成功后重试一次；_stepUpRetried 保证只重试一次。
       // 用户取消时不重试，走下面的结构化错误，页面按后端文案提示。
       // step_up_handled 随 rejection 交给 useStepUp().run()：全局对话框已经问过一次，
       // 页面自己的对话框不能再弹第二次（取消尤其不能）。

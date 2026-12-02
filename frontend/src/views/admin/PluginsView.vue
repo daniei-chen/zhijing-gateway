@@ -327,7 +327,7 @@
         </div>
       </BaseDialog>
 
-      <TotpStepUpDialog :controller="pluginStepUp" />
+      <StepUpDialog :controller="pluginStepUp" />
     </div>
   </AppLayout>
 </template>
@@ -344,7 +344,7 @@ import { useAppStore } from "@/stores";
 import AppLayout from "@/components/layout/AppLayout.vue";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import Icon from "@/components/icons/Icon.vue";
-import TotpStepUpDialog from "@/components/auth/TotpStepUpDialog.vue";
+import StepUpDialog from "@/components/auth/StepUpDialog.vue";
 import {
   isStepUpBlocked,
   isStepUpCancelled,

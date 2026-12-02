@@ -60,7 +60,7 @@ type SettingHandler struct {
 	paymentService           *service.PaymentService
 	userAttributeService     *service.UserAttributeService
 	notificationEmailService *service.NotificationEmailService
-	totpService              *service.TotpService
+	stepUpService            *service.StepUpService
 	userService              *service.UserService
 }
 
@@ -90,11 +90,11 @@ func (h *SettingHandler) SetAliyunCaptchaService(aliyunCaptchaService *service.A
 }
 
 // SetStepUpDeps attaches the services backing the step-up switch preconditions
-// (enable requires the acting admin to have TOTP enabled; disable is itself a
+// (changing the gate requires session verification and is itself a
 // step-up gated operation), without changing the constructor signature used by
 // existing unit tests.
-func (h *SettingHandler) SetStepUpDeps(totpService *service.TotpService, userService *service.UserService) {
-	h.totpService = totpService
+func (h *SettingHandler) SetStepUpDeps(stepUpService *service.StepUpService, userService *service.UserService) {
+	h.stepUpService = stepUpService
 	h.userService = userService
 }
 
@@ -141,8 +141,6 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 		PasswordResetEnabled:                                   settings.PasswordResetEnabled,
 		FrontendURL:                                            settings.FrontendURL,
 		InvitationCodeEnabled:                                  settings.InvitationCodeEnabled,
-		TotpEnabled:                                            settings.TotpEnabled,
-		TotpEncryptionKeyConfigured:                            h.settingService.IsTotpEncryptionKeyConfigured(),
 		PasskeyEnabled:                                         settings.PasskeyEnabled,
 		PasskeyConfigured:                                      passkeyConfigured,
 		PasskeyRPID:                                            passkeyRPID,

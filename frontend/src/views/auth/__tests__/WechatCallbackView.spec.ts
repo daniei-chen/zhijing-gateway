@@ -5,7 +5,6 @@ import WechatCallbackView from '@/views/auth/WechatCallbackView.vue'
 const {
   exchangePendingOAuthCompletionMock,
   completeWeChatOAuthRegistrationMock,
-  login2FAMock,
   apiClientPostMock,
   sendVerifyCodeMock,
   sendPendingOAuthVerifyCodeMock,
@@ -25,7 +24,6 @@ const {
 } = vi.hoisted(() => ({
   exchangePendingOAuthCompletionMock: vi.fn(),
   completeWeChatOAuthRegistrationMock: vi.fn(),
-  login2FAMock: vi.fn(),
   apiClientPostMock: vi.fn(),
   sendVerifyCodeMock: vi.fn(),
   sendPendingOAuthVerifyCodeMock: vi.fn(),
@@ -141,7 +139,6 @@ vi.mock('@/api/auth', async () => {
     ...actual,
     exchangePendingOAuthCompletion: (...args: any[]) => exchangePendingOAuthCompletionMock(...args),
     completeWeChatOAuthRegistration: (...args: any[]) => completeWeChatOAuthRegistrationMock(...args),
-    login2FA: (...args: any[]) => login2FAMock(...args),
     sendVerifyCode: (...args: any[]) => sendVerifyCodeMock(...args),
     sendPendingOAuthVerifyCode: (...args: any[]) => sendPendingOAuthVerifyCodeMock(...args),
     getPublicSettings: (...args: any[]) => getPublicSettingsMock(...args),
@@ -154,7 +151,6 @@ describe('WechatCallbackView', () => {
   beforeEach(() => {
     exchangePendingOAuthCompletionMock.mockReset()
     completeWeChatOAuthRegistrationMock.mockReset()
-    login2FAMock.mockReset()
     apiClientPostMock.mockReset()
     sendVerifyCodeMock.mockReset()
     sendPendingOAuthVerifyCodeMock.mockReset()
@@ -974,61 +970,6 @@ describe('WechatCallbackView', () => {
     )
   })
 
-  it('handles bind-login 2FA challenge before redirecting', async () => {
-    exchangePendingOAuthCompletionMock.mockResolvedValue({
-      error: 'adopt_existing_user_by_email',
-      redirect: '/profile',
-      email: 'existing@example.com',
-      adoption_required: true,
-      suggested_display_name: 'WeChat Nick',
-      suggested_avatar_url: 'https://cdn.example/wechat.png',
-    })
-    apiClientPostMock.mockResolvedValue({
-      data: {
-        requires_2fa: true,
-        temp_token: 'temp-123',
-        user_email_masked: 'o***g@example.com',
-      },
-    })
-    login2FAMock.mockResolvedValue({
-      access_token: '2fa-access-token',
-      refresh_token: '2fa-refresh-token',
-      expires_in: 3600,
-    })
-    setTokenMock.mockResolvedValue({})
-
-    const wrapper = mount(WechatCallbackView, {
-      global: {
-        stubs: {
-          AuthLayout: { template: '<div><slot /></div>' },
-          Icon: true,
-          RouterLink: { template: '<a><slot /></a>' },
-          transition: false,
-        },
-      },
-    })
-
-    await flushPromises()
-
-    await wrapper.get('[data-testid="wechat-bind-login-password"]').setValue('secret-password')
-    await wrapper.get('[data-testid="wechat-bind-login-submit"]').trigger('click')
-    await flushPromises()
-
-    expect(wrapper.text()).toContain('o***g@example.com')
-    expect(login2FAMock).not.toHaveBeenCalled()
-
-    await wrapper.get('[data-testid="wechat-bind-login-totp"]').setValue('123456')
-    await wrapper.get('[data-testid="wechat-bind-login-totp-submit"]').trigger('click')
-    await flushPromises()
-
-    expect(login2FAMock).toHaveBeenCalledWith({
-      temp_token: 'temp-123',
-      totp_code: '123456',
-    })
-    expect(setTokenMock).toHaveBeenCalledWith('2fa-access-token')
-    expect(replaceMock).toHaveBeenCalledWith('/profile')
-    expect(localStorage.getItem('refresh_token')).toBe('2fa-refresh-token')
-  })
 
   it('restarts the current-user bind flow after returning from login', async () => {
     routeState.query = {

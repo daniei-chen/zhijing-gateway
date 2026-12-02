@@ -20,7 +20,7 @@ describe('useStepUp error classification', () => {
   it('maps step-up failures to what the caller should show the user', () => {
     // 取消 → null：全局对话框已问过，页面必须静默，不能报「分配失败」。
     expect(stepUpFailureKey(new StepUpCancelledError())).toBeNull()
-    expect(stepUpFailureKey({ code: 'STEP_UP_TOTP_NOT_ENABLED' })).toBe('stepUp.notEnabled')
+    expect(stepUpFailureKey({ code: 'STEP_UP_INVALID_PASSWORD' })).toBe('stepUp.passwordIncorrect')
     expect(stepUpFailureKey({ code: 'STEP_UP_PASSKEY_NOT_ENROLLED' })).toBe('stepUp.passkeyNotEnrolled')
     expect(stepUpFailureKey({ code: 403, reason: 'PASSKEY_REQUIRED' })).toBe('stepUp.passkeyNotEnrolled')
     expect(stepUpFailureKey({ reason: 'STEP_UP_SESSION_REQUIRED' })).toBe('stepUp.signInAgain')
@@ -31,7 +31,7 @@ describe('useStepUp error classification', () => {
   })
 
   it('detects blocked (non-retryable) step-up errors', () => {
-    expect(isStepUpBlocked({ code: 'STEP_UP_TOTP_NOT_ENABLED' })).toBe(true)
+    expect(isStepUpBlocked({ code: 'STEP_UP_INVALID_PASSWORD' })).toBe(true)
     expect(isStepUpBlocked({ code: 'STEP_UP_PASSKEY_NOT_ENROLLED' })).toBe(true)
     expect(isStepUpBlocked({ reason: 'STEP_UP_ADMIN_API_KEY_FORBIDDEN' })).toBe(true)
     expect(isStepUpBlocked({ code: 'STEP_UP_REQUIRED' })).toBe(false)

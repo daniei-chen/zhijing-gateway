@@ -18,10 +18,10 @@ import (
 )
 
 type PasskeyHandler struct {
-	passkeys    *service.PasskeyService
-	authService *service.AuthService
-	settingSvc  *service.SettingService
-	totpService *service.TotpService
+	passkeys      *service.PasskeyService
+	authService   *service.AuthService
+	settingSvc    *service.SettingService
+	stepUpService *service.StepUpService
 }
 
 func NewPasskeyHandler(
@@ -45,7 +45,6 @@ type passkeyFinishRequest struct {
 	SessionToken string          `json:"session_token" binding:"required"`
 	Name         string          `json:"name,omitempty"`
 	Credential   json.RawMessage `json:"credential" binding:"required"`
-	TotpCode     string          `json:"totp_code,omitempty"`
 }
 
 type passkeyBeginLoginRequest struct {
@@ -99,9 +98,7 @@ func (h *PasskeyHandler) BeginLogin(c *gin.Context) {
 }
 
 // FinishLogin validates a passkey assertion and creates a normal 智境网关 token
-// session. User verification is mandatory, so a successful passkey assertion
-// already supplies phishing-resistant multi-factor authentication and does not
-// enter the separate TOTP challenge flow.
+// session. The passkey assertion requires user verification.
 func (h *PasskeyHandler) FinishLogin(c *gin.Context) {
 	if !h.requirePasskeysEnabled(c) {
 		return
@@ -140,15 +137,11 @@ func (h *PasskeyHandler) BeginRegistration(c *gin.Context) {
 		response.Unauthorized(c, "User not authenticated")
 		return
 	}
-	status, ok := h.passkeyLifecycleStatus(c, subject.UserID)
+	required, ok := h.passkeyRequired(c, subject.UserID)
 	if !ok {
 		return
 	}
-	if status.MigrationRequired {
-		response.ErrorFrom(c, service.ErrTotpRetirementActive)
-		return
-	}
-	if status.PasskeyRequired {
+	if required {
 		sessionID, granted := h.requirePasskeyManagementProof(c)
 		if !granted {
 			return
@@ -183,15 +176,11 @@ func (h *PasskeyHandler) FinishRegistration(c *gin.Context) {
 		return
 	}
 	credentialRequest := cloneRequestWithJSON(c.Request, req.Credential)
-	status, ok := h.passkeyLifecycleStatus(c, subject.UserID)
+	required, ok := h.passkeyRequired(c, subject.UserID)
 	if !ok {
 		return
 	}
-	if status.MigrationRequired {
-		response.ErrorFrom(c, service.ErrTotpRetirementActive)
-		return
-	}
-	if status.PasskeyRequired {
+	if required {
 		sessionID, granted := h.requirePasskeyManagementProof(c)
 		if !granted {
 			return
@@ -257,12 +246,12 @@ func (h *PasskeyHandler) Delete(c *gin.Context) {
 	if !ok {
 		return
 	}
-	status, ok := h.passkeyLifecycleStatus(c, subject.UserID)
+	required, ok := h.passkeyRequired(c, subject.UserID)
 	if !ok {
 		return
 	}
 	var err error
-	if status.PasskeyRequired {
+	if required {
 		if _, granted := h.requirePasskeyManagementProof(c); !granted {
 			return
 		}

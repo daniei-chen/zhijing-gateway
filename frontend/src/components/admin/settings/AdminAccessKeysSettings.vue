@@ -82,7 +82,7 @@
         <button type="button" data-test="full-access-confirm" class="btn btn-danger" :disabled="fullAccessPhrase !== t('adminAccessKeys.fullAccessPhrase')" @click="confirmFullAccess">{{ t('adminAccessKeys.fullAccessConfirmTitle') }}</button>
       </template>
     </BaseDialog>
-    <TotpStepUpDialog :controller="stepUp" />
+    <StepUpDialog :controller="stepUp" />
   </section>
 </template>
 
@@ -94,7 +94,7 @@ import type { AccessRule, AdminKey, AdminKeyInput, Permission } from '@/api/admi
 import { getAllIncludingInactive } from '@/api/admin/groups'
 import { CONCRETE_PLATFORM_OPTIONS } from '@/constants/platforms'
 import BaseDialog from '@/components/common/BaseDialog.vue'
-import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
+import StepUpDialog from '@/components/auth/StepUpDialog.vue'
 import { useAdminAccessKeyPermissions } from '@/composables/useAdminAccessKeyPermissions'
 import { isStepUpCancelled, useStepUp } from '@/composables/useStepUp'
 

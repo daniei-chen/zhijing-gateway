@@ -120,7 +120,7 @@ function mountView() {
         AppLayout: { template: '<div><slot /></div>' },
         BaseDialog: { template: '<div><slot /></div>' },
         Icon: true,
-        TotpStepUpDialog: true,
+        StepUpDialog: true,
       },
     },
   })

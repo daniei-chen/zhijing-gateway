@@ -43,11 +43,7 @@ type User struct {
 	// map[groupID]rateMultiplier
 	GroupRates map[int64]float64
 
-	// TOTP 双因素认证字段
-	TotpSecretEncrypted *string    // AES-256-GCM 加密的 TOTP 密钥
-	TotpEnabled         bool       // 是否启用 TOTP
-	TotpEnabledAt       *time.Time // TOTP 启用时间
-	PasskeyRequired     bool       // 已将 TOTP 替换为通行密钥，后续登录必须验证通行密钥
+	PasskeyRequired bool // 登录必须验证通行密钥
 
 	// 余额不足通知
 	BalanceNotifyEnabled       bool

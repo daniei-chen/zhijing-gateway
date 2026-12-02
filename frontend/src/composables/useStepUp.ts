@@ -10,7 +10,7 @@
  *   async function exportData() {
  *     await stepUp.run(() => adminAPI.accounts.exportData(...))
  *   }
- *   // template: <TotpStepUpDialog :controller="stepUp" />
+ *   // template: <StepUpDialog :controller="stepUp" />
  */
 import { ref } from 'vue'
 
@@ -18,10 +18,10 @@ import { ref } from 'vue'
 const STEP_UP_REQUIRED = 'STEP_UP_REQUIRED'
 const blockedMessages = new Map<string, string>([
   ['PASSKEY_REQUIRED', 'stepUp.passkeyNotEnrolled'],
-  ['STEP_UP_TOTP_NOT_ENABLED', 'stepUp.notEnabled'],
   ['STEP_UP_PASSKEY_NOT_ENROLLED', 'stepUp.passkeyNotEnrolled'],
-  ['STEP_UP_ENABLE_REQUIRES_PASSKEY', 'stepUp.passkeyNotEnrolled'],
   ['STEP_UP_SESSION_REQUIRED', 'stepUp.signInAgain'],
+  ['STEP_UP_INVALID_PASSWORD', 'stepUp.passwordIncorrect'],
+  ['STEP_UP_TOO_MANY_ATTEMPTS', 'stepUp.tooManyAttempts'],
   ['STEP_UP_ADMIN_API_KEY_FORBIDDEN', 'stepUp.adminApiKeyForbidden'],
   ['STEP_UP_MCP_OAUTH_FORBIDDEN', 'stepUp.machineCredentialForbidden'],
   ['STEP_UP_MACHINE_CREDENTIAL_FORBIDDEN', 'stepUp.machineCredentialForbidden']
@@ -171,7 +171,7 @@ export function useStepUp() {
 /**
  * 全局 step-up 控制器。
  *
- * 由 `App.vue` 挂一个 `TotpStepUpDialog`，供 `api/client.ts` 在收到 `STEP_UP_REQUIRED`
+ * 由 `App.vue` 挂一个 `StepUpDialog`，供 `api/client.ts` 在收到 `STEP_UP_REQUIRED`
  * 时弹窗。管理面的 sudo 窗口是会话级的（`StepUpSessionKey` 绑当前会话），验证一次即覆盖
  * 整段会话，所以单个全局控制器就够，不必让每个页面各自接线。
  */

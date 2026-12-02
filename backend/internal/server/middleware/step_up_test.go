@@ -48,6 +48,7 @@ func newStepUpTestContext(t *testing.T) (*gin.Context, *httptest.ResponseRecorde
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequest(http.MethodPost, "/sensitive", nil)
+	c.Set(ContextKeySessionID, "test-browser")
 	return c, rec
 }
 
@@ -55,7 +56,7 @@ func TestEnforceStepUpRejectsAdminAPIKey(t *testing.T) {
 	c, rec := newStepUpTestContext(t)
 	c.Set("auth_method", service.AuditAuthMethodAdminAPIKey)
 
-	ok := enforceStepUp(c, stubStepUpGrantChecker{granted: true}, stubStepUpUserReader{user: &service.User{TotpEnabled: true}}, stepUpEnabled)
+	ok := enforceStepUp(c, stubStepUpGrantChecker{granted: true}, stubStepUpUserReader{user: &service.User{}}, stepUpEnabled)
 
 	require.False(t, ok)
 	require.True(t, c.IsAborted())
@@ -72,7 +73,7 @@ func TestEnforceStepUpRejectsMachineCredentialsEvenWithUserGrant(t *testing.T) {
 		c, rec := newStepUpTestContext(t)
 		c.Set("auth_method", method)
 		c.Set(string(ContextKeyUser), AuthSubject{UserID: 1})
-		ok := enforceStepUp(c, stubStepUpGrantChecker{granted: true}, stubStepUpUserReader{user: &service.User{TotpEnabled: true}}, stepUpEnabled)
+		ok := enforceStepUp(c, stubStepUpGrantChecker{granted: true}, stubStepUpUserReader{user: &service.User{}}, stepUpEnabled)
 		require.False(t, ok, method)
 		require.Equal(t, http.StatusForbidden, rec.Code, method)
 		require.Contains(t, rec.Body.String(), reason, method)
@@ -94,28 +95,29 @@ func TestMachineCredentialReasonAllowlistsBrowserSessions(t *testing.T) {
 func TestEnforceStepUpRequiresAuthSubject(t *testing.T) {
 	c, rec := newStepUpTestContext(t)
 
-	ok := enforceStepUp(c, stubStepUpGrantChecker{granted: true}, stubStepUpUserReader{user: &service.User{TotpEnabled: true}}, stepUpEnabled)
+	ok := enforceStepUp(c, stubStepUpGrantChecker{granted: true}, stubStepUpUserReader{user: &service.User{}}, stepUpEnabled)
 
 	require.False(t, ok)
 	require.Equal(t, http.StatusUnauthorized, rec.Code)
 }
 
-func TestEnforceStepUpRequiresTotpEnabled(t *testing.T) {
+func TestEnforceStepUpRequiresBrowserSession(t *testing.T) {
 	c, rec := newStepUpTestContext(t)
+	c.Set(ContextKeySessionID, "")
 	c.Set(string(ContextKeyUser), AuthSubject{UserID: 1})
 
-	ok := enforceStepUp(c, stubStepUpGrantChecker{granted: true}, stubStepUpUserReader{user: &service.User{ID: 1, TotpEnabled: false}}, stepUpEnabled)
+	ok := enforceStepUp(c, stubStepUpGrantChecker{granted: true}, stubStepUpUserReader{user: &service.User{ID: 1}}, stepUpEnabled)
 
 	require.False(t, ok)
 	require.Equal(t, http.StatusForbidden, rec.Code)
-	require.Contains(t, rec.Body.String(), "STEP_UP_TOTP_NOT_ENABLED")
+	require.Contains(t, rec.Body.String(), "STEP_UP_SESSION_REQUIRED")
 }
 
 func TestEnforceStepUpFailsClosedOnGrantError(t *testing.T) {
 	c, rec := newStepUpTestContext(t)
 	c.Set(string(ContextKeyUser), AuthSubject{UserID: 1})
 
-	ok := enforceStepUp(c, stubStepUpGrantChecker{err: errors.New("redis down")}, stubStepUpUserReader{user: &service.User{ID: 1, TotpEnabled: true}}, stepUpEnabled)
+	ok := enforceStepUp(c, stubStepUpGrantChecker{err: errors.New("redis down")}, stubStepUpUserReader{user: &service.User{ID: 1}}, stepUpEnabled)
 
 	require.False(t, ok)
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
@@ -126,7 +128,7 @@ func TestEnforceStepUpRequiresGrant(t *testing.T) {
 	c, rec := newStepUpTestContext(t)
 	c.Set(string(ContextKeyUser), AuthSubject{UserID: 1})
 
-	ok := enforceStepUp(c, stubStepUpGrantChecker{granted: false}, stubStepUpUserReader{user: &service.User{ID: 1, TotpEnabled: true}}, stepUpEnabled)
+	ok := enforceStepUp(c, stubStepUpGrantChecker{granted: false}, stubStepUpUserReader{user: &service.User{ID: 1}}, stepUpEnabled)
 
 	require.False(t, ok)
 	require.Equal(t, http.StatusForbidden, rec.Code)
@@ -137,60 +139,48 @@ func TestEnforceStepUpPassesWithGrant(t *testing.T) {
 	c, _ := newStepUpTestContext(t)
 	c.Set(string(ContextKeyUser), AuthSubject{UserID: 1})
 
-	ok := enforceStepUp(c, stubStepUpGrantChecker{granted: true}, stubStepUpUserReader{user: &service.User{ID: 1, TotpEnabled: true}}, stepUpEnabled)
+	ok := enforceStepUp(c, stubStepUpGrantChecker{granted: true}, stubStepUpUserReader{user: &service.User{ID: 1}}, stepUpEnabled)
 
 	require.True(t, ok)
 	require.False(t, c.IsAborted())
 }
 
-type passkeyStepUpTestChecker struct {
-	stepUpGrantChecker
-	enrolled bool
+type sessionStepUpTestChecker struct {
 	grantErr error
 	grants   map[int64]map[string]bool
 }
 
-func (s passkeyStepUpTestChecker) PasskeyStepUpEnabled() bool { return true }
-
-func (s passkeyStepUpTestChecker) HasPasskeyStepUpCredentials(context.Context, int64) (bool, error) {
-	return s.enrolled, nil
-}
-
-func (s passkeyStepUpTestChecker) HasPasskeyStepUpGrant(_ context.Context, userID int64, sessionID string) (bool, error) {
+func (s sessionStepUpTestChecker) HasStepUpGrant(_ context.Context, userID int64, sessionID string) (bool, error) {
 	return s.grants[userID][sessionID], s.grantErr
 }
 
-func TestForcedStepUpUsesPasskeyGrantsForCurrentSessionDuringRetirement(t *testing.T) {
+func TestForcedStepUpUsesGrantsForCurrentSession(t *testing.T) {
 	for _, test := range []struct {
 		name     string
 		method   string
 		userID   int64
 		session  string
-		enrolled bool
 		grantErr error
 		wantCode string
 		status   int
 	}{
-		{name: "current session verified", method: "jwt", userID: 1, session: "verified-browser", enrolled: true, status: http.StatusOK},
-		{name: "different session", method: "jwt", userID: 1, session: "different-browser", enrolled: true, wantCode: "STEP_UP_REQUIRED", status: http.StatusForbidden},
-		{name: "different account", method: "jwt", userID: 2, session: "verified-browser", enrolled: true, wantCode: "STEP_UP_REQUIRED", status: http.StatusForbidden},
-		{name: "legacy session", method: "jwt", userID: 1, enrolled: true, wantCode: "STEP_UP_SESSION_REQUIRED", status: http.StatusForbidden},
-		{name: "no passkey", method: "jwt", userID: 1, session: "verified-browser", wantCode: "STEP_UP_PASSKEY_NOT_ENROLLED", status: http.StatusForbidden},
-		{name: "redis failure", method: "jwt", userID: 1, session: "verified-browser", enrolled: true, grantErr: errors.New("redis unavailable"), wantCode: "STEP_UP_UNAVAILABLE", status: http.StatusServiceUnavailable},
-		{name: "machine credential", method: service.AuditAuthMethodAdminAPIKey, userID: 1, session: "verified-browser", enrolled: true, wantCode: "STEP_UP_ADMIN_API_KEY_FORBIDDEN", status: http.StatusForbidden},
+		{name: "current session verified", method: "jwt", userID: 1, session: "verified-browser", status: http.StatusOK},
+		{name: "different session", method: "jwt", userID: 1, session: "different-browser", wantCode: "STEP_UP_REQUIRED", status: http.StatusForbidden},
+		{name: "different account", method: "jwt", userID: 2, session: "verified-browser", wantCode: "STEP_UP_REQUIRED", status: http.StatusForbidden},
+		{name: "legacy session", method: "jwt", userID: 1, wantCode: "STEP_UP_SESSION_REQUIRED", status: http.StatusForbidden},
+		{name: "redis failure", method: "jwt", userID: 1, session: "verified-browser", grantErr: errors.New("redis unavailable"), wantCode: "STEP_UP_UNAVAILABLE", status: http.StatusServiceUnavailable},
+		{name: "machine credential", method: service.AuditAuthMethodAdminAPIKey, userID: 1, session: "verified-browser", wantCode: "STEP_UP_ADMIN_API_KEY_FORBIDDEN", status: http.StatusForbidden},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c, rec := newStepUpTestContext(t)
 			c.Set("auth_method", test.method)
 			c.Set(string(ContextKeyUser), AuthSubject{UserID: test.userID})
 			c.Set(ContextKeySessionID, test.session)
-			checker := passkeyStepUpTestChecker{
-				stepUpGrantChecker: stubStepUpGrantChecker{granted: true},
-				enrolled:           test.enrolled,
-				grantErr:           test.grantErr,
-				grants:             map[int64]map[string]bool{1: {"verified-browser": true}},
+			checker := sessionStepUpTestChecker{
+				grantErr: test.grantErr,
+				grants:   map[int64]map[string]bool{1: {"verified-browser": true}},
 			}
-			forcedStepUpAuth(checker, nil)(c)
+			forcedStepUpAuth(checker, stubStepUpUserReader{user: &service.User{ID: test.userID}})(c)
 			require.Equal(t, test.status, rec.Code)
 			require.Equal(t, test.wantCode != "", c.IsAborted())
 			require.Equal(t, test.wantCode, forcedStepUpAuditExtra(t, c)[auditExtraForcedStepUpReason])
@@ -206,7 +196,7 @@ func TestEnforceStepUpDisabledSkipsAllChecks(t *testing.T) {
 		c, _ := newStepUpTestContext(t)
 		c.Set(string(ContextKeyUser), AuthSubject{UserID: 1})
 
-		ok := enforceStepUp(c, stubStepUpGrantChecker{granted: false}, stubStepUpUserReader{user: &service.User{ID: 1, TotpEnabled: false}}, disabled)
+		ok := enforceStepUp(c, stubStepUpGrantChecker{granted: false}, stubStepUpUserReader{user: &service.User{ID: 1}}, disabled)
 
 		require.True(t, ok)
 		require.False(t, c.IsAborted())
@@ -228,7 +218,7 @@ func TestEnforceStepUpNilSettingsFailsClosed(t *testing.T) {
 	c, rec := newStepUpTestContext(t)
 	c.Set(string(ContextKeyUser), AuthSubject{UserID: 1})
 
-	ok := enforceStepUp(c, stubStepUpGrantChecker{granted: false}, stubStepUpUserReader{user: &service.User{ID: 1, TotpEnabled: true}}, nil)
+	ok := enforceStepUp(c, stubStepUpGrantChecker{granted: false}, stubStepUpUserReader{user: &service.User{ID: 1}}, nil)
 
 	require.False(t, ok)
 	require.Equal(t, http.StatusForbidden, rec.Code)
@@ -263,7 +253,7 @@ func forcedStepUpAuditExtra(t *testing.T, c *gin.Context) map[string]any {
 func TestForcedStepUpAuthDoesNotReadGlobalSwitch(t *testing.T) {
 	disabled := stubStepUpSettingReader{enabled: false}
 	grantChecker := stubStepUpGrantChecker{granted: false}
-	userReader := stubStepUpUserReader{user: &service.User{ID: 1, TotpEnabled: true}}
+	userReader := stubStepUpUserReader{user: &service.User{ID: 1}}
 
 	softContext, _ := newStepUpTestContext(t)
 	softContext.Set(string(ContextKeyUser), AuthSubject{UserID: 1})
@@ -288,7 +278,7 @@ func TestForcedStepUpAuthPassesVerifiedSession(t *testing.T) {
 
 	forcedStepUpAuth(
 		stubStepUpGrantChecker{granted: true},
-		stubStepUpUserReader{user: &service.User{ID: 1, TotpEnabled: true}},
+		stubStepUpUserReader{user: &service.User{ID: 1}},
 	)(c)
 
 	require.False(t, c.IsAborted())
@@ -304,7 +294,7 @@ func TestForcedStepUpAuthRejectsMachineCredentials(t *testing.T) {
 
 	forcedStepUpAuth(
 		stubStepUpGrantChecker{granted: true},
-		stubStepUpUserReader{user: &service.User{ID: 1, TotpEnabled: true}},
+		stubStepUpUserReader{user: &service.User{ID: 1}},
 	)(c)
 
 	require.True(t, c.IsAborted())

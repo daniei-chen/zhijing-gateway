@@ -20,11 +20,15 @@ import (
 
 // settingsAuditCacheStub 只实现 HasStepUpGrant，其余 TotpCache 方法走内嵌 nil 接口。
 type settingsAuditCacheStub struct {
-	service.TotpCache
+	service.StepUpCache
 	granted bool
 }
 
-func (s settingsAuditCacheStub) HasStepUpGrant(context.Context, int64, string) (bool, error) {
+func (s settingsAuditCacheStub) HasPasskeyStepUpGrant(context.Context, int64, string) (bool, error) {
+	return false, nil
+}
+
+func (s settingsAuditCacheStub) HasPasswordGrant(context.Context, int64, string) (bool, error) {
 	return s.granted, nil
 }
 
@@ -40,6 +44,7 @@ func doUpdateSettingsWithContext(t *testing.T, h *SettingHandler, body map[strin
 	c.Request.Header.Set("Content-Type", "application/json")
 	c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 1})
 	c.Set("auth_method", service.AuditAuthMethodJWT)
+	c.Set(middleware.ContextKeySessionID, "settings-session")
 	h.UpdateSettings(c)
 	return c
 }
@@ -50,8 +55,8 @@ func newSettingsAuditHandler(t *testing.T, granted bool) *SettingHandler {
 	repo := &settingHandlerRepoStub{values: map[string]string{}}
 	svc := service.NewSettingService(repo, &config.Config{Default: config.DefaultConfig{UserConcurrency: 5}})
 	h := NewSettingHandler(svc, nil, nil, nil, nil, nil, nil)
-	totp := service.NewTotpService(nil, nil, settingsAuditCacheStub{granted: granted}, svc, nil, nil)
-	h.SetStepUpDeps(totp, nil)
+	stepUp := service.NewStepUpService(nil, settingsAuditCacheStub{granted: granted}, nil)
+	h.SetStepUpDeps(stepUp, nil)
 	return h
 }
 

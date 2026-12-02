@@ -228,9 +228,13 @@ func issueMCPRouteOAuthToken(t *testing.T, oauth *service.MCPOAuthService, resou
 	return tokens.AccessToken
 }
 
-type mcpOAuthRouteStepUpCache struct{ service.TotpCache }
+type mcpOAuthRouteStepUpCache struct{ service.StepUpCache }
 
-func (mcpOAuthRouteStepUpCache) HasStepUpGrant(_ context.Context, _ int64, session string) (bool, error) {
+func (mcpOAuthRouteStepUpCache) HasPasskeyStepUpGrant(context.Context, int64, string) (bool, error) {
+	return false, nil
+}
+
+func (mcpOAuthRouteStepUpCache) HasPasswordGrant(_ context.Context, _ int64, session string) (bool, error) {
 	return session == "browser-session", nil
 }
 
@@ -258,10 +262,9 @@ func newMCPOAuthHTTPFixture(t *testing.T, role string) *mcpOAuthHTTPFixture {
 	settings := service.NewSettingService(&mcpRouteSettingsRepo{values: map[string]string{service.SettingKeyStepUpEnabled: "false"}}, cfg)
 	oauth, repo, users := newMCPRouteOAuthService(role)
 	// Administrator write grants always pass the real step-up gate.
-	users.user.TotpEnabled = true
-	totp := service.NewTotpService(users, nil, mcpOAuthRouteStepUpCache{}, settings, nil, nil)
+	stepUp := service.NewStepUpService(users, mcpOAuthRouteStepUpCache{}, nil)
 	h := mcpRouteHandlers()
-	h.MCPOAuth = handler.NewMCPOAuthHandler(oauth, totp, service.NewUserService(users, nil, nil, nil), settings, cfg)
+	h.MCPOAuth = handler.NewMCPOAuthHandler(oauth, stepUp, service.NewUserService(users, nil, nil, nil), settings, cfg)
 	h.APIKey = handler.NewAPIKeyHandler(service.NewAPIKeyService(&mcpRouteAPIKeyRepo{}, nil, nil, nil, nil, nil, nil))
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})

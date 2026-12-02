@@ -43,8 +43,8 @@ export default {
     clearConfirm: {
       title: '清理全部操作日志',
       message: '此操作将永久删除所有操作日志，且不可恢复。清理动作本身会被留痕记录。确定继续吗？',
-      totpTitle: '输入二次验证码',
-      totpHint: '清理操作日志需要现场验证 TOTP 验证码。',
+      passwordTitle: '验证当前密码',
+      passwordHint: '每次清空审计日志都需要重新验证当前密码。',
       passkeyTitle: '使用通行密钥验证',
       passkeyHint: '使用通行密钥验证身份后，即可永久清理操作日志。',
       verifyAndClear: '验证并清理日志',

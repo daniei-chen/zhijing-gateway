@@ -724,8 +724,6 @@ func TestAPIContracts(t *testing.T) {
 					"promo_code_enabled": true,
 					"password_reset_enabled": false,
 						"frontend_url": "",
-						"totp_enabled": false,
-						"totp_encryption_key_configured": false,
 						"passkey_enabled": false,
 						"passkey_configured": false,
 						"passkey_rp_id": "",
@@ -1083,8 +1081,6 @@ func TestAPIContracts(t *testing.T) {
 					"password_reset_enabled": false,
 					"frontend_url": "",
 						"invitation_code_enabled": false,
-						"totp_enabled": false,
-						"totp_encryption_key_configured": false,
 						"passkey_enabled": false,
 						"passkey_configured": false,
 						"passkey_rp_id": "",
@@ -1498,7 +1494,7 @@ func newContractDeps(t *testing.T) *contractDeps {
 	settingService := service.NewSettingService(settingRepo, cfg)
 
 	adminService := service.NewAdminService(nil, userRepo, groupRepo, &accountRepo, proxyRepo, apiKeyRepo, redeemRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
-	authHandler := handler.NewAuthHandler(cfg, nil, userService, settingService, nil, redeemService, nil, nil)
+	authHandler := handler.NewAuthHandler(cfg, nil, userService, settingService, nil, redeemService, nil)
 	apiKeyHandler := handler.NewAPIKeyHandler(apiKeyService)
 	usageHandler := handler.NewUsageHandler(usageService, apiKeyService, nil, nil)
 	adminSettingHandler := adminhandler.NewSettingHandler(settingService, nil, nil, nil, nil, nil, nil)

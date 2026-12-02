@@ -17,8 +17,7 @@
             needsAdoptionConfirmation ||
             needsChooser ||
             needsCreateAccount ||
-            needsBindLogin ||
-            needsTotpChallenge
+            needsBindLogin
           "
           class="space-y-4"
         >
@@ -197,37 +196,6 @@
             </div>
           </template>
 
-          <template v-else-if="needsTotpChallenge">
-            <p class="text-sm text-gray-700 dark:text-gray-300">
-              {{
-                t('auth.oauthFlow.totpHint', {
-                  providerName,
-                  account: totpUserEmailMasked || t('auth.oauthFlow.yourAccount')
-                })
-              }}
-            </p>
-            <div class="space-y-3">
-              <input
-                v-model="totpCode"
-                data-testid="linuxdo-bind-login-totp"
-                type="text"
-                inputmode="numeric"
-                maxlength="6"
-                class="input w-full"
-                placeholder="123456"
-                :disabled="isSubmitting"
-                @keyup.enter="handleSubmitTotpChallenge"
-              />
-              <button
-                data-testid="linuxdo-bind-login-totp-submit"
-                class="btn btn-primary w-full"
-                :disabled="isSubmitting || totpCode.trim().length !== 6"
-                @click="handleSubmitTotpChallenge"
-              >
-                {{ isSubmitting ? t('common.processing') : t('auth.oauthFlow.verifyAndContinue') }}
-              </button>
-            </div>
-          </template>
         </div>
       </transition>
     </div>
@@ -250,7 +218,6 @@ import {
   exchangePendingOAuthCompletion,
   getOAuthCompletionKind,
   isOAuthLoginCompletion,
-  login2FA,
   persistOAuthTokenContext,
   type OAuthAdoptionDecision,
   type OAuthTokenResponse,
@@ -292,11 +259,6 @@ const legacyPendingOAuthToken = ref('')
 const accountActionError = ref('')
 const canReturnToCreateAccount = ref(false)
 const bindSuccessMessage = t('profile.authBindings.bindSuccess')
-const needsTotpChallenge = ref(false)
-const totpTempToken = ref('')
-const totpCode = ref('')
-const totpError = ref('')
-const totpUserEmailMasked = ref('')
 const providerName = 'LinuxDo'
 
 const needsCreateAccount = computed(() => pendingAccountAction.value === 'create_account')
@@ -315,11 +277,6 @@ watch(accountActionError, value => {
   }
 })
 
-watch(totpError, value => {
-  if (value) {
-    appStore.showError(value)
-  }
-})
 
 watch(errorMessage, value => {
   if (value) {
@@ -479,11 +436,6 @@ function applyPendingAccountAction(completion: LinuxDoPendingActionResponse) {
   const action = resolvePendingAccountAction(completion)
   pendingAccountAction.value = action
   accountActionError.value = ''
-  needsTotpChallenge.value = false
-  totpTempToken.value = ''
-  totpCode.value = ''
-  totpError.value = ''
-  totpUserEmailMasked.value = ''
 
   const email = extractPendingAccountEmail(completion)
   if (action === 'choose_account_action') {
@@ -510,22 +462,6 @@ function applyPendingAccountAction(completion: LinuxDoPendingActionResponse) {
   canReturnToCreateAccount.value = false
 }
 
-function applyTotpChallenge(completion: LinuxDoPendingActionResponse): boolean {
-  if (completion.requires_2fa !== true || !completion.temp_token) {
-    return false
-  }
-
-  pendingAccountAction.value = 'none'
-  needsInvitation.value = false
-  needsAdoptionConfirmation.value = false
-  needsTotpChallenge.value = true
-  totpTempToken.value = completion.temp_token
-  totpCode.value = ''
-  totpError.value = ''
-  totpUserEmailMasked.value = completion.user_email_masked || ''
-  isProcessing.value = false
-  return true
-}
 
 function switchToBindLoginMode(nextEmail?: string) {
   pendingAccountAction.value = 'bind_login'
@@ -605,10 +541,6 @@ async function finalizePendingAccountResponse(completion: LinuxDoPendingActionRe
     return
   }
 
-  if (applyTotpChallenge(completion)) {
-    persistPendingAuthSession(redirect)
-    return
-  }
 
   applyPendingAccountAction(completion)
   if (pendingAccountAction.value !== 'none') {
@@ -727,27 +659,6 @@ async function handleBindLogin() {
   }
 }
 
-async function handleSubmitTotpChallenge() {
-  totpError.value = ''
-  const code = totpCode.value.trim()
-  if (!totpTempToken.value || code.length !== 6) return
-
-  isSubmitting.value = true
-  try {
-    const completion = await login2FA({
-      temp_token: totpTempToken.value,
-      totp_code: code
-    })
-    await authStore.setToken(completion.access_token)
-    clearAllAffiliateReferralCodes()
-    appStore.showSuccess(t('auth.loginSuccess'))
-    await router.replace(redirectTo.value)
-  } catch (e: unknown) {
-    totpError.value = getRequestErrorMessage(e, t('auth.loginFailed'))
-  } finally {
-    isSubmitting.value = false
-  }
-}
 
 onMounted(async () => {
   const params = parseFragmentParams()
@@ -799,10 +710,6 @@ onMounted(async () => {
       return
     }
 
-    if (applyTotpChallenge(completion as LinuxDoPendingActionResponse)) {
-      persistPendingAuthSession(completionRedirect)
-      return
-    }
 
     applyPendingAccountAction(completion as LinuxDoPendingActionResponse)
     if (pendingAccountAction.value !== 'none') {

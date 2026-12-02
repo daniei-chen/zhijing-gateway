@@ -2,22 +2,22 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AuditLogView from '../AuditLogView.vue'
 
-const { settings, assertion, clear, getTotpStatus, list, showError } = vi.hoisted(() => ({
-  settings: { totp_retirement_enabled: true },
+const { settings, account, assertion, clear, list, showError } = vi.hoisted(() => ({
+  settings: { passkey_enabled: true },
+  account: { passkey_required: true },
   assertion: vi.fn(),
   clear: vi.fn(),
-  getTotpStatus: vi.fn(),
   list: vi.fn(),
   showError: vi.fn()
 }))
 
 vi.mock('@/api', () => ({
-  passkeyAPI: { isSupported: () => true, assertion },
-  totpAPI: { getStatus: getTotpStatus }
+  passkeyAPI: { isSupported: () => true, assertion }
 }))
 vi.mock('@/api/admin', () => ({ adminAPI: { audit: { clear, list } } }))
 vi.mock('@/stores', () => ({
-  useAppStore: () => ({ cachedPublicSettings: settings, showError, showSuccess: vi.fn() })
+  useAppStore: () => ({ cachedPublicSettings: settings, showError, showSuccess: vi.fn() }),
+  useAuthStore: () => ({ user: account })
 }))
 vi.mock('vue-i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('vue-i18n')>()),
@@ -49,10 +49,9 @@ function mountView() {
 
 describe('audit log purge verification', () => {
   beforeEach(() => {
-    settings.totp_retirement_enabled = true
+    account.passkey_required = true
     assertion.mockReset()
     clear.mockReset().mockResolvedValue({ deleted: 7 })
-    getTotpStatus.mockReset().mockResolvedValue({ enabled: true })
     list.mockReset().mockResolvedValue({ items: [], total: 0 })
     showError.mockReset()
   })
@@ -64,7 +63,7 @@ describe('audit log purge verification', () => {
 
     await wrapper.get('button.btn-danger').trigger('click')
     await wrapper.get('button.confirm-purge').trigger('click')
-    expect(wrapper.find('input[autocomplete="one-time-code"]').exists()).toBe(false)
+    expect(wrapper.find('input[autocomplete="current-password"]').exists()).toBe(false)
     expect(assertion).not.toHaveBeenCalled()
     expect(clear).not.toHaveBeenCalled()
 
@@ -73,7 +72,21 @@ describe('audit log purge verification', () => {
 
     expect(assertion).toHaveBeenCalledWith('audit-clear')
     expect(clear).toHaveBeenCalledWith(proof)
-    expect(getTotpStatus).not.toHaveBeenCalled()
+  })
+
+  it('asks for the current password before clearing logs for a password account', async () => {
+    account.passkey_required = false
+    const wrapper = mountView()
+    await wrapper.get('button.btn-danger').trigger('click')
+    await wrapper.get('button.confirm-purge').trigger('click')
+    expect(clear).not.toHaveBeenCalled()
+
+    await wrapper.get('input[autocomplete="current-password"]').setValue('account password')
+    await wrapper.get('.verification button.btn-danger').trigger('click')
+    await flushPromises()
+
+    expect(clear).toHaveBeenCalledWith('account password')
+    expect(assertion).not.toHaveBeenCalled()
   })
 
   it('does not request deletion when passkey verification is cancelled', async () => {

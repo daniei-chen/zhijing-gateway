@@ -31,7 +31,6 @@ type UpdateSettingsRequest struct {
 	PasswordResetEnabled                bool                         `json:"password_reset_enabled"`
 	FrontendURL                         string                       `json:"frontend_url"`
 	InvitationCodeEnabled               bool                         `json:"invitation_code_enabled"`
-	TotpEnabled                         bool                         `json:"totp_enabled"`             // TOTP 双因素认证
 	PasskeyEnabled                      *bool                        `json:"passkey_enabled"`          // Passkey 登录（省略=保持现值）
 	SessionBindingEnabled               *bool                        `json:"session_binding_enabled"`  // 会话 IP/UA 绑定（省略=保持现值）
 	StepUpEnabled                       *bool                        `json:"step_up_enabled"`          // 敏感操作 step-up 2FA（省略=保持现值）
@@ -395,74 +394,15 @@ type UpdateSettingsRequest struct {
 
 // recordSettingsStepUpState 在审计里标记本次设置写入有没有 step-up 授权。
 // 没有授权时只写标记，允许新部署完成初始化设置。
-func recordSettingsStepUpState(c *gin.Context, totpService *service.TotpService) {
+func recordSettingsStepUpState(c *gin.Context, stepUpService *service.StepUpService) {
 	subject, ok := middleware.GetAuthSubjectFromContext(c)
-	if !ok || subject.UserID <= 0 || totpService == nil {
+	if !ok || subject.UserID <= 0 || stepUpService == nil {
 		return
 	}
-	ctx := c.Request.Context()
-	var granted bool
-	var err error
-	if totpService.PasskeyStepUpEnabled() {
-		granted, err = totpService.HasPasskeyStepUpGrant(ctx, subject.UserID, middleware.PasskeyStepUpSessionID(c))
-	} else {
-		granted, err = totpService.HasStepUpGrant(ctx, subject.UserID, middleware.StepUpSessionKey(c, subject.UserID))
-	}
+	granted, err := stepUpService.HasStepUpGrant(c.Request.Context(), subject.UserID, middleware.StepUpSessionID(c))
 	if err != nil || !granted {
 		middleware.SetAuditExtra(c, map[string]any{"settings_write_without_step_up": true})
 	}
-}
-
-// ensureActorCanEnableStepUp checks the operator can still satisfy the gate
-// once enabled.
-func (h *SettingHandler) ensureActorCanEnableStepUp(c *gin.Context) bool {
-	if reason, machine := middleware.MachineCredentialReason(c); machine {
-		response.ErrorWithDetails(c, http.StatusForbidden,
-			"Machine credentials cannot enable step-up verification; use an interactive admin session",
-			reason, nil)
-		return false
-	}
-	subject, ok := middleware.GetAuthSubjectFromContext(c)
-	if h.totpService.PasskeyStepUpEnabled() {
-		if !ok || subject.UserID <= 0 || middleware.PasskeyStepUpSessionID(c) == "" {
-			response.ErrorWithDetails(c, http.StatusForbidden,
-				"Sign in again to enable passkey step-up verification", "STEP_UP_SESSION_REQUIRED", nil)
-			return false
-		}
-		enrolled, err := h.totpService.HasPasskeyStepUpCredentials(c.Request.Context(), subject.UserID)
-		if err != nil {
-			response.ErrorWithDetails(c, http.StatusServiceUnavailable,
-				"Step-up verification service unavailable", "STEP_UP_UNAVAILABLE", nil)
-			return false
-		}
-		if !enrolled {
-			response.ErrorWithDetails(c, http.StatusBadRequest,
-				"Add a passkey to your account before turning on step-up verification", "STEP_UP_ENABLE_REQUIRES_PASSKEY", nil)
-		}
-		return enrolled
-	}
-	if !ok || subject.UserID <= 0 {
-		response.ErrorWithDetails(c, http.StatusForbidden,
-			"Enabling step-up verification requires an authenticated admin session",
-			"STEP_UP_ENABLE_REQUIRES_TOTP", nil)
-		return false
-	}
-	if h.userService == nil {
-		response.InternalError(c, "Step-up precondition check unavailable")
-		return false
-	}
-	user, err := h.userService.GetByID(c.Request.Context(), subject.UserID)
-	if err != nil {
-		response.ErrorFrom(c, err)
-		return false
-	}
-	if user == nil || !user.TotpEnabled {
-		response.ErrorWithDetails(c, http.StatusBadRequest,
-			"Enable two-factor authentication (TOTP) for your account before turning on step-up verification",
-			"STEP_UP_ENABLE_REQUIRES_TOTP", nil)
-		return false
-	}
-	return true
 }
 
 // settingKeyJSONAliases covers the request fields whose JSON name differs from
@@ -539,7 +479,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	auditReq := settingsAuditRequest(req)
 	omitted := omittedSettingKeys(sentFields)
 	// 设置初始化需要允许无复核授权的请求，因此这里在审计中记录该状态。
-	recordSettingsStepUpState(c, h.totpService)
+	recordSettingsStepUpState(c, h.stepUpService)
 
 	previousSettings, err := h.settingService.GetAllSettings(c.Request.Context())
 	if err != nil {
@@ -566,14 +506,13 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	if req.PasskeyEnabled != nil {
 		passkeyEnabled = *req.PasskeyEnabled
 	}
-	if h.totpService.PasskeyStepUpEnabled() {
+	if h.settingService.PasskeySettingsLocked() {
 		if req.PasskeyEnabled != nil && !*req.PasskeyEnabled {
 			response.ErrorWithDetails(c, http.StatusBadRequest,
-				"Passkeys are required during authenticator migration", "PASSKEY_RETIREMENT_REQUIRED", nil)
+				"Passkeys are required for accounts using passkey sign-in", "PASSKEY_SETTINGS_LOCKED", nil)
 			return
 		}
 		passkeyEnabled = true
-		req.TotpEnabled = previousSettings.TotpEnabled
 	}
 	registrationEmailDomainQuotaEnabled := previousSettings.RegistrationEmailDomainQuotaEnabled
 	if req.RegistrationEmailDomainQuotaEnabled != nil {
@@ -591,19 +530,10 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		forwardedClientIPHeaders = append([]string(nil), (*req.ForwardedClientIPHeaders)...)
 	}
 
-	// 开启敏感操作 step-up 门控属自锁风险操作：仅允许已配置当前验证方式的管理员开启，
-	// 否则开启后操作者立即被挡在所有敏感操作之外。仅在 false→true 的开启瞬间校验，
-	// 保持开启状态的常规设置保存不受影响。
-	if stepUpEnabled && !previousSettings.StepUpEnabled {
-		if !h.ensureActorCanEnableStepUp(c) {
-			return
-		}
-	}
-	// 关闭 step-up 门控本身就是敏感操作：防止拿到管理员会话的攻击者先关闸再执行导出/备份。
-	// previousSettings 已证实开关处于开启状态，使用无条件门控变体，
-	// 避免门控内部二次读取开关时因存储故障 fail-open（前端捕获 STEP_UP_REQUIRED 弹码重试）。
-	if !stepUpEnabled && previousSettings.StepUpEnabled {
-		if !middleware.EnforceStepUpAlways(c, h.totpService, h.userService) {
+	// Verify the account before changing the gate so the operator can
+	// satisfy it as soon as it is enabled.
+	if stepUpEnabled != previousSettings.StepUpEnabled {
+		if !middleware.EnforceStepUpAlways(c, h.stepUpService, h.userService) {
 			return
 		}
 	}
@@ -834,15 +764,6 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		}
 	}
 
-	// TOTP 双因素认证参数验证
-	// 只有手动配置了加密密钥才允许启用 TOTP 功能
-	if req.TotpEnabled && !previousSettings.TotpEnabled {
-		// 尝试启用 TOTP，检查加密密钥是否已手动配置
-		if !h.settingService.IsTotpEncryptionKeyConfigured() {
-			response.BadRequest(c, "Cannot enable TOTP: TOTP_ENCRYPTION_KEY environment variable must be configured first. Generate a key with 'openssl rand -hex 32' and set it in your environment.")
-			return
-		}
-	}
 	loginAgreementMode := strings.ToLower(strings.TrimSpace(req.LoginAgreementMode))
 	if loginAgreementMode == "" {
 		loginAgreementMode = strings.ToLower(strings.TrimSpace(previousSettings.LoginAgreementMode))
@@ -1580,7 +1501,6 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		PasswordResetEnabled:                req.PasswordResetEnabled,
 		FrontendURL:                         req.FrontendURL,
 		InvitationCodeEnabled:               req.InvitationCodeEnabled,
-		TotpEnabled:                         req.TotpEnabled,
 		PasskeyEnabled:                      passkeyEnabled,
 		SessionBindingEnabled:               sessionBindingEnabled,
 		StepUpEnabled:                       stepUpEnabled,
@@ -2245,8 +2165,6 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		PasswordResetEnabled:                                   updatedSettings.PasswordResetEnabled,
 		FrontendURL:                                            updatedSettings.FrontendURL,
 		InvitationCodeEnabled:                                  updatedSettings.InvitationCodeEnabled,
-		TotpEnabled:                                            updatedSettings.TotpEnabled,
-		TotpEncryptionKeyConfigured:                            h.settingService.IsTotpEncryptionKeyConfigured(),
 		PasskeyEnabled:                                         updatedSettings.PasskeyEnabled,
 		PasskeyConfigured:                                      passkeyConfigured,
 		PasskeyRPID:                                            passkeyRPID,

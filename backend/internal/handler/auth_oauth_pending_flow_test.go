@@ -23,7 +23,6 @@ import (
 	"github.com/daniei-chen/zhijing-gateway/internal/pkg/pagination"
 	"github.com/daniei-chen/zhijing-gateway/internal/service"
 	"github.com/gin-gonic/gin"
-	"github.com/pquerna/otp/totp"
 	"github.com/stretchr/testify/require"
 
 	"entgo.io/ent/dialect"
@@ -2264,14 +2263,9 @@ func TestResolvePendingOAuthTargetUserIDNormalizesLegacySpacingAndCase(t *testin
 	require.Equal(t, existingUser.ID, resolvedUserID)
 }
 
-func TestBindOIDCOAuthLoginReturns2FAChallengeWhenUserHasTotp(t *testing.T) {
-	totpCache := &oauthPendingFlowTotpCacheStub{}
+func TestBindOIDCOAuthLoginCompletesForLegacyAuthenticatorAccount(t *testing.T) {
 	handler, client := newOAuthPendingFlowTestHandlerWithDependencies(t, oauthPendingFlowTestHandlerOptions{
-		settingValues: map[string]string{
-			service.SettingKeyTotpEnabled: "true",
-		},
-		totpCache:     totpCache,
-		totpEncryptor: oauthPendingFlowTotpEncryptorStub{},
+		settingValues: map[string]string{"totp_enabled": "true"},
 	})
 	ctx := context.Background()
 
@@ -2291,6 +2285,18 @@ func TestBindOIDCOAuthLoginReturns2FAChallengeWhenUserHasTotp(t *testing.T) {
 		SetTotpEnabledAt(totpEnabledAt).
 		Save(ctx)
 	require.NoError(t, err)
+
+	loginRecorder := httptest.NewRecorder()
+	loginContext, _ := gin.CreateTestContext(loginRecorder)
+	loginContext.Request = httptest.NewRequest(http.MethodPost, "/api/v1/auth/login",
+		bytes.NewBufferString(`{"email":"owner@example.com","password":"secret-123"}`))
+	loginContext.Request.Header.Set("Content-Type", "application/json")
+	handler.Login(loginContext)
+
+	require.Equal(t, http.StatusOK, loginRecorder.Code)
+	loginData := decodeJSONResponseData(t, loginRecorder)
+	require.NotContains(t, loginData, "requires_2fa")
+	require.NotEmpty(t, loginData["access_token"])
 
 	session, err := client.PendingAuthSession.Create().
 		SetSessionToken("bind-login-2fa-session-token").
@@ -2322,19 +2328,10 @@ func TestBindOIDCOAuthLoginReturns2FAChallengeWhenUserHasTotp(t *testing.T) {
 	handler.BindOIDCOAuthLogin(ginCtx)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
-	data := decodeJSONResponseData(t, recorder)
-	require.Equal(t, true, data["requires_2fa"])
-	require.Equal(t, "o***r@example.com", data["user_email_masked"])
-	tempToken, ok := data["temp_token"].(string)
-	require.True(t, ok)
-	require.NotEmpty(t, tempToken)
-
-	loginSession, err := totpCache.GetLoginSession(ctx, tempToken)
-	require.NoError(t, err)
-	require.NotNil(t, loginSession)
-	require.NotNil(t, loginSession.PendingOAuthBind)
-	require.Equal(t, session.SessionToken, loginSession.PendingOAuthBind.PendingSessionToken)
-	require.Equal(t, session.BrowserSessionKey, loginSession.PendingOAuthBind.BrowserSessionKey)
+	var data map[string]any
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &data))
+	require.NotContains(t, data, "requires_2fa")
+	require.NotEmpty(t, data["access_token"])
 
 	identityCount, err := client.AuthIdentity.Query().
 		Where(
@@ -2344,132 +2341,11 @@ func TestBindOIDCOAuthLoginReturns2FAChallengeWhenUserHasTotp(t *testing.T) {
 		).
 		Count(ctx)
 	require.NoError(t, err)
-	require.Zero(t, identityCount)
-
-	storedSession, err := client.PendingAuthSession.Get(ctx, session.ID)
-	require.NoError(t, err)
-	require.Nil(t, storedSession.ConsumedAt)
-}
-
-func TestLogin2FACompletesPendingOAuthBindAndConsumesSession(t *testing.T) {
-	totpCache := &oauthPendingFlowTotpCacheStub{}
-	defaultSubAssigner := &oauthPendingFlowDefaultSubAssignerStub{}
-	handler, client := newOAuthPendingFlowTestHandlerWithDependencies(t, oauthPendingFlowTestHandlerOptions{
-		settingValues: map[string]string{
-			service.SettingKeyTotpEnabled:                           "true",
-			service.SettingKeyAuthSourceDefaultOIDCBalance:          "8",
-			service.SettingKeyAuthSourceDefaultOIDCConcurrency:      "2",
-			service.SettingKeyAuthSourceDefaultOIDCGrantOnFirstBind: "true",
-		},
-		defaultSubAssigner: defaultSubAssigner,
-		totpCache:          totpCache,
-		totpEncryptor:      oauthPendingFlowTotpEncryptorStub{},
-	})
-	ctx := context.Background()
-
-	passwordHash, err := handler.authService.HashPassword("secret-123")
-	require.NoError(t, err)
-	totpEnabledAt := time.Now().UTC().Add(-time.Hour)
-	secret := "JBSWY3DPEHPK3PXP"
-
-	existingUser, err := client.User.Create().
-		SetEmail("owner@example.com").
-		SetUsername("owner-user").
-		SetPasswordHash(passwordHash).
-		SetBalance(1.5).
-		SetConcurrency(4).
-		SetRole(service.RoleUser).
-		SetStatus(service.StatusActive).
-		SetTotpEnabled(true).
-		SetTotpSecretEncrypted(secret).
-		SetTotpEnabledAt(totpEnabledAt).
-		Save(ctx)
-	require.NoError(t, err)
-
-	session, err := client.PendingAuthSession.Create().
-		SetSessionToken("login-2fa-pending-session-token").
-		SetIntent("adopt_existing_user_by_email").
-		SetProviderType("oidc").
-		SetProviderKey("https://issuer.example").
-		SetProviderSubject("oidc-login-2fa-123").
-		SetTargetUserID(existingUser.ID).
-		SetResolvedEmail(existingUser.Email).
-		SetBrowserSessionKey("login-2fa-browser-session-key").
-		SetUpstreamIdentityClaims(map[string]any{
-			"suggested_display_name": "Bound OIDC User",
-			"suggested_avatar_url":   "https://cdn.example/bound.png",
-		}).
-		SetRedirectTo("/profile").
-		SetExpiresAt(time.Now().UTC().Add(10 * time.Minute)).
-		Save(ctx)
-	require.NoError(t, err)
-
-	_, err = client.IdentityAdoptionDecision.Create().
-		SetPendingAuthSessionID(session.ID).
-		SetAdoptDisplayName(false).
-		SetAdoptAvatar(false).
-		Save(ctx)
-	require.NoError(t, err)
-
-	tempToken, err := handler.totpService.CreatePendingOAuthBindLoginSession(
-		ctx,
-		existingUser.ID,
-		existingUser.Email,
-		session.SessionToken,
-		session.BrowserSessionKey,
-	)
-	require.NoError(t, err)
-
-	code, err := totp.GenerateCode(secret, time.Now().UTC())
-	require.NoError(t, err)
-
-	body := bytes.NewBufferString(`{"temp_token":"` + tempToken + `","totp_code":"` + code + `"}`)
-	recorder := httptest.NewRecorder()
-	ginCtx, _ := gin.CreateTestContext(recorder)
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login/2fa", body)
-	req.Header.Set("Content-Type", "application/json")
-	req.AddCookie(&http.Cookie{Name: oauthPendingSessionCookieName, Value: encodeCookieValue(session.SessionToken)})
-	req.AddCookie(&http.Cookie{Name: oauthPendingBrowserCookieName, Value: encodeCookieValue(session.BrowserSessionKey)})
-	ginCtx.Request = req
-
-	handler.Login2FA(ginCtx)
-
-	require.Equal(t, http.StatusOK, recorder.Code)
-	payload := decodeJSONResponseData(t, recorder)
-	require.NotEmpty(t, payload["access_token"])
-	require.NotEmpty(t, payload["refresh_token"])
-	accessToken, ok := payload["access_token"].(string)
-	require.True(t, ok)
-	claims, err := handler.authService.ValidateToken(accessToken)
-	require.NoError(t, err)
-	reloadedUser, err := handler.userService.GetByID(ctx, existingUser.ID)
-	require.NoError(t, err)
-	require.Equal(t, reloadedUser.TokenVersion, claims.TokenVersion)
-
-	identity, err := client.AuthIdentity.Query().
-		Where(
-			authidentity.ProviderTypeEQ("oidc"),
-			authidentity.ProviderKeyEQ("https://issuer.example"),
-			authidentity.ProviderSubjectEQ("oidc-login-2fa-123"),
-		).
-		Only(ctx)
-	require.NoError(t, err)
-	require.Equal(t, existingUser.ID, identity.UserID)
+	require.Equal(t, 1, identityCount)
 
 	storedSession, err := client.PendingAuthSession.Get(ctx, session.ID)
 	require.NoError(t, err)
 	require.NotNil(t, storedSession.ConsumedAt)
-
-	loginSession, err := totpCache.GetLoginSession(ctx, tempToken)
-	require.NoError(t, err)
-	require.Nil(t, loginSession)
-
-	storedUser, err := client.User.Get(ctx, existingUser.ID)
-	require.NoError(t, err)
-	require.Equal(t, 9.5, storedUser.Balance)
-	require.Equal(t, 6, storedUser.Concurrency)
-	require.Equal(t, 1, countProviderGrantRecords(t, client, existingUser.ID, "oidc", "first_bind"))
-	require.Empty(t, defaultSubAssigner.calls)
 }
 
 func newOAuthPendingFlowTestHandler(t *testing.T, invitationEnabled bool) (*AuthHandler, *dbent.Client) {
@@ -2522,8 +2398,6 @@ type oauthPendingFlowTestHandlerOptions struct {
 	defaultSubAssigner service.DefaultSubscriptionAssigner
 	affiliateService   *service.AffiliateService
 	affiliateFactory   func(*dbent.Client, *service.SettingService) *service.AffiliateService
-	totpCache          service.TotpCache
-	totpEncryptor      service.SecretEncryptor
 	userRepoOptions    oauthPendingFlowUserRepoOptions
 }
 
@@ -2643,25 +2517,12 @@ CREATE TABLE IF NOT EXISTS user_affiliates (
 		nil,
 	)
 	userSvc := service.NewUserService(userRepo, nil, nil, nil)
-	var totpSvc *service.TotpService
-	if options.totpCache != nil || options.totpEncryptor != nil {
-		totpCache := options.totpCache
-		if totpCache == nil {
-			totpCache = &oauthPendingFlowTotpCacheStub{}
-		}
-		totpEncryptor := options.totpEncryptor
-		if totpEncryptor == nil {
-			totpEncryptor = oauthPendingFlowTotpEncryptorStub{}
-		}
-		totpSvc = service.NewTotpService(userRepo, totpEncryptor, totpCache, settingSvc, nil, nil)
-	}
 
 	return &AuthHandler{
 		authService:  authSvc,
 		userService:  userSvc,
 		settingSvc:   settingSvc,
 		promoService: promoService,
-		totpService:  totpSvc,
 	}, client
 }
 
@@ -3121,9 +2982,6 @@ func (r *oauthPendingFlowUserRepo) Create(ctx context.Context, user *service.Use
 		SetBalance(user.Balance).
 		SetConcurrency(user.Concurrency).
 		SetStatus(user.Status).
-		SetNillableTotpSecretEncrypted(user.TotpSecretEncrypted).
-		SetTotpEnabled(user.TotpEnabled).
-		SetNillableTotpEnabledAt(user.TotpEnabledAt).
 		SetTotalRecharged(user.TotalRecharged).
 		SetSignupSource(user.SignupSource).
 		SetNillableLastLoginAt(user.LastLoginAt).
@@ -3214,9 +3072,6 @@ func (r *oauthPendingFlowUserRepo) Update(ctx context.Context, user *service.Use
 		SetBalance(user.Balance).
 		SetConcurrency(user.Concurrency).
 		SetStatus(user.Status).
-		SetNillableTotpSecretEncrypted(user.TotpSecretEncrypted).
-		SetTotpEnabled(user.TotpEnabled).
-		SetNillableTotpEnabledAt(user.TotpEnabledAt).
 		SetTotalRecharged(user.TotalRecharged).
 		SetSignupSource(user.SignupSource).
 		SetNillableLastLoginAt(user.LastLoginAt).
@@ -3450,31 +3305,6 @@ func (r *oauthPendingFlowUserRepo) UnbindUserAuthProvider(context.Context, int64
 	panic("unexpected UnbindUserAuthProvider call")
 }
 
-func (r *oauthPendingFlowUserRepo) UpdateTotpSecret(ctx context.Context, userID int64, encryptedSecret *string) error {
-	update := r.client.User.UpdateOneID(userID)
-	if encryptedSecret == nil {
-		update = update.ClearTotpSecretEncrypted()
-	} else {
-		update = update.SetTotpSecretEncrypted(*encryptedSecret)
-	}
-	return update.Exec(ctx)
-}
-
-func (r *oauthPendingFlowUserRepo) EnableTotp(ctx context.Context, userID int64) error {
-	return r.client.User.UpdateOneID(userID).
-		SetTotpEnabled(true).
-		SetTotpEnabledAt(time.Now().UTC()).
-		Exec(ctx)
-}
-
-func (r *oauthPendingFlowUserRepo) DisableTotp(ctx context.Context, userID int64) error {
-	return r.client.User.UpdateOneID(userID).
-		SetTotpEnabled(false).
-		ClearTotpSecretEncrypted().
-		ClearTotpEnabledAt().
-		Exec(ctx)
-}
-
 func (r *oauthPendingFlowUserRepo) GetByIDIncludeDeleted(ctx context.Context, id int64) (*service.User, error) {
 	return r.GetByID(ctx, id)
 }
@@ -3484,24 +3314,21 @@ func oauthPendingFlowServiceUser(entity *dbent.User) *service.User {
 		return nil
 	}
 	return &service.User{
-		ID:                  entity.ID,
-		Email:               entity.Email,
-		Username:            entity.Username,
-		Notes:               entity.Notes,
-		PasswordHash:        entity.PasswordHash,
-		Role:                entity.Role,
-		Balance:             entity.Balance,
-		Concurrency:         entity.Concurrency,
-		Status:              entity.Status,
-		SignupSource:        entity.SignupSource,
-		LastLoginAt:         entity.LastLoginAt,
-		LastActiveAt:        entity.LastActiveAt,
-		TotpSecretEncrypted: entity.TotpSecretEncrypted,
-		TotpEnabled:         entity.TotpEnabled,
-		TotpEnabledAt:       entity.TotpEnabledAt,
-		TotalRecharged:      entity.TotalRecharged,
-		CreatedAt:           entity.CreatedAt,
-		UpdatedAt:           entity.UpdatedAt,
+		ID:             entity.ID,
+		Email:          entity.Email,
+		Username:       entity.Username,
+		Notes:          entity.Notes,
+		PasswordHash:   entity.PasswordHash,
+		Role:           entity.Role,
+		Balance:        entity.Balance,
+		Concurrency:    entity.Concurrency,
+		Status:         entity.Status,
+		SignupSource:   entity.SignupSource,
+		LastLoginAt:    entity.LastLoginAt,
+		LastActiveAt:   entity.LastActiveAt,
+		TotalRecharged: entity.TotalRecharged,
+		CreatedAt:      entity.CreatedAt,
+		UpdatedAt:      entity.UpdatedAt,
 	}
 }
 
@@ -3517,90 +3344,6 @@ func (s *oauthPendingFlowDefaultSubAssignerStub) AssignOrExtendSubscription(
 		s.calls = append(s.calls, *input)
 	}
 	return nil, false, nil
-}
-
-type oauthPendingFlowTotpCacheStub struct {
-	setupSessions  map[int64]*service.TotpSetupSession
-	loginSessions  map[string]*service.TotpLoginSession
-	verifyAttempts map[int64]int
-}
-
-func (s *oauthPendingFlowTotpCacheStub) GetSetupSession(_ context.Context, userID int64) (*service.TotpSetupSession, error) {
-	if s == nil || s.setupSessions == nil {
-		return nil, nil
-	}
-	return s.setupSessions[userID], nil
-}
-
-func (s *oauthPendingFlowTotpCacheStub) SetSetupSession(_ context.Context, userID int64, session *service.TotpSetupSession, _ time.Duration) error {
-	if s.setupSessions == nil {
-		s.setupSessions = map[int64]*service.TotpSetupSession{}
-	}
-	s.setupSessions[userID] = session
-	return nil
-}
-
-func (s *oauthPendingFlowTotpCacheStub) DeleteSetupSession(_ context.Context, userID int64) error {
-	delete(s.setupSessions, userID)
-	return nil
-}
-
-func (s *oauthPendingFlowTotpCacheStub) GetLoginSession(_ context.Context, tempToken string) (*service.TotpLoginSession, error) {
-	if s == nil || s.loginSessions == nil {
-		return nil, nil
-	}
-	return s.loginSessions[tempToken], nil
-}
-
-func (s *oauthPendingFlowTotpCacheStub) SetLoginSession(_ context.Context, tempToken string, session *service.TotpLoginSession, _ time.Duration) error {
-	if s.loginSessions == nil {
-		s.loginSessions = map[string]*service.TotpLoginSession{}
-	}
-	s.loginSessions[tempToken] = session
-	return nil
-}
-
-func (s *oauthPendingFlowTotpCacheStub) DeleteLoginSession(_ context.Context, tempToken string) error {
-	delete(s.loginSessions, tempToken)
-	return nil
-}
-
-func (s *oauthPendingFlowTotpCacheStub) IncrementVerifyAttempts(_ context.Context, userID int64) (int, error) {
-	if s.verifyAttempts == nil {
-		s.verifyAttempts = map[int64]int{}
-	}
-	s.verifyAttempts[userID]++
-	return s.verifyAttempts[userID], nil
-}
-
-func (s *oauthPendingFlowTotpCacheStub) GetVerifyAttempts(_ context.Context, userID int64) (int, error) {
-	if s == nil || s.verifyAttempts == nil {
-		return 0, nil
-	}
-	return s.verifyAttempts[userID], nil
-}
-
-func (s *oauthPendingFlowTotpCacheStub) ClearVerifyAttempts(_ context.Context, userID int64) error {
-	delete(s.verifyAttempts, userID)
-	return nil
-}
-
-func (s *oauthPendingFlowTotpCacheStub) SetStepUpGrant(_ context.Context, _ int64, _ string, _ time.Duration) error {
-	return nil
-}
-
-func (s *oauthPendingFlowTotpCacheStub) HasStepUpGrant(_ context.Context, _ int64, _ string) (bool, error) {
-	return false, nil
-}
-
-type oauthPendingFlowTotpEncryptorStub struct{}
-
-func (oauthPendingFlowTotpEncryptorStub) Encrypt(plaintext string) (string, error) {
-	return plaintext, nil
-}
-
-func (oauthPendingFlowTotpEncryptorStub) Decrypt(ciphertext string) (string, error) {
-	return ciphertext, nil
 }
 
 func (s *oauthPendingFlowEmailCacheStub) IncrVerificationCodeAttempts(_ context.Context, email string) (int, error) {

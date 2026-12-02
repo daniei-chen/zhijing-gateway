@@ -25,8 +25,8 @@ not allowed, step-up state) is written to the audit log and the process log.
 
 1. `enabled` must be `true`, otherwise reject.
 2. The caller address must match `allow_cidrs`, otherwise reject.
-3. The current session must hold a TOTP step-up grant, otherwise reject with the
-   usual step-up codes (`STEP_UP_REQUIRED`, `STEP_UP_TOTP_NOT_ENABLED`,
+3. The current session must hold a current account verification grant, otherwise reject with the
+   usual step-up codes (`STEP_UP_REQUIRED`, `STEP_UP_SESSION_REQUIRED`,
    `STEP_UP_ADMIN_API_KEY_FORBIDDEN`, ...).
 
 The handler runs only when all three pass.
@@ -39,8 +39,8 @@ step-up-protected endpoints keep their existing behaviour.
 
 Because step 3 rejects machine credentials, an **admin API key can never call
 this endpoint**, no matter how the CIDR list is configured. The caller must be a
-signed-in administrator session that has enabled TOTP and completed
-`POST /api/v1/user/totp/step-up` within the session's step-up window.
+signed-in administrator session that verified using its current password or passkey
+within the session verification window.
 
 ## How the caller address is resolved
 
@@ -147,7 +147,7 @@ point — the update does not happen, and the service keeps running the old
 binary. Two further consequences matter for automation:
 
 - Even with the gate open, the call must come from an administrator **browser
-  session with TOTP step-up**. A script authenticating with an admin API key is
+  session with recent account verification**. A script authenticating with an admin API key is
   rejected (`STEP_UP_ADMIN_API_KEY_FORBIDDEN`) regardless of configuration, so
   such a script needs a real step-up session or a deployment path outside this
   endpoint (SSH, systemd, image rollout).

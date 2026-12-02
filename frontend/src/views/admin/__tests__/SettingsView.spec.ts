@@ -121,6 +121,7 @@ vi.mock("@/api", () => ({
 }));
 
 vi.mock("@/stores", () => ({
+  useAuthStore: () => ({ user: null }),
   useAppStore: () => ({
     showError,
     showSuccess,

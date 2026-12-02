@@ -40,25 +40,25 @@ type AdminSystemUpdatePolicy struct {
 // 开关决定。
 func NewAdminSystemUpdateGate(
 	policy AdminSystemUpdatePolicy,
-	totpService *service.TotpService,
+	stepUpService *service.StepUpService,
 	userService *service.UserService,
 ) gin.HandlerFunc {
 	return adminSystemUpdateGate(
 		policy.Enabled,
 		ip.CompileIPRules(policy.AllowCIDRs),
 		ip.CompileIPRules(policy.TrustedProxies),
-		stepUpGrantOrNil(totpService),
+		stepUpGrantOrNil(stepUpService),
 		stepUpUserOrNil(userService),
 	)
 }
 
 // stepUpGrantOrNil / stepUpUserOrNil 避免 typed-nil 装箱后绕过 enforceStepUp
 // 内的失败路径（与 stepUpSettingsOrNil 同理）。
-func stepUpGrantOrNil(totpService *service.TotpService) stepUpGrantChecker {
-	if totpService == nil {
+func stepUpGrantOrNil(stepUpService *service.StepUpService) stepUpGrantChecker {
+	if stepUpService == nil {
 		return nil
 	}
-	return totpService
+	return stepUpService
 }
 
 func stepUpUserOrNil(userService *service.UserService) stepUpUserReader {

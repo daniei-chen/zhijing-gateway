@@ -181,9 +181,9 @@ func TestBackendModeAuthGuard(t *testing.T) {
 			wantStatus: http.StatusOK,
 		},
 		{
-			name:       "enabled_allows_login_2fa",
+			name:       "enabled_allows_passkey_login",
 			enabled:    "true",
-			path:       "/api/v1/auth/login/2fa",
+			path:       "/api/v1/auth/passkey/login/finish",
 			wantStatus: http.StatusOK,
 		},
 		{

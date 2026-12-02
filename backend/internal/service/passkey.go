@@ -17,17 +17,15 @@ import (
 )
 
 const (
-	passkeySessionRegistration          = "registration"
-	passkeySessionMigrationRegistration = "totp-migration-registration"
-	passkeySessionVerifiedRegistration  = "verified-registration"
-	passkeySessionLogin                 = "login"
-	passkeySessionTTL                   = 5 * time.Minute
-	defaultPasskeyName                  = "Passkey"
-	maxPasskeyNameLength                = 100
+	passkeySessionRegistration         = "registration"
+	passkeySessionVerifiedRegistration = "verified-registration"
+	passkeySessionLogin                = "login"
+	passkeySessionTTL                  = 5 * time.Minute
+	defaultPasskeyName                 = "Passkey"
+	maxPasskeyNameLength               = 100
 
-	PasskeyPurposeStepUp        = "step-up"
-	PasskeyPurposeAuditClear    = "audit-clear"
-	PasskeyPurposeTotpMigration = "totp-migration"
+	PasskeyPurposeStepUp     = "step-up"
+	PasskeyPurposeAuditClear = "audit-clear"
 )
 
 var (
@@ -66,7 +64,6 @@ type PasskeyRepository interface {
 	UpdateCredential(ctx context.Context, userID int64, credential *webauthn.Credential, usedAt time.Time) error
 	Rename(ctx context.Context, userID, credentialID int64, name string) error
 	Delete(ctx context.Context, userID, credentialID int64, expectedPasskeyRequired bool) error
-	MigrateTotp(ctx context.Context, userID int64, expectedEncryptedTOTP string, credentialID []byte) error
 }
 
 type PasskeySession struct {
@@ -167,8 +164,7 @@ func (s *PasskeyService) requireEnabled() error {
 
 // verifyPasskeyPassword gates credential enrollment and revocation with the
 // account password so a hijacked session cannot silently add or remove
-// passkeys. The password is used instead of TOTP step-up so the guard also
-// works on deployments without a TOTP encryption key configured.
+// passkeys.
 func verifyPasskeyPassword(user *User, password string) error {
 	if password == "" {
 		return ErrPasswordRequired
@@ -198,27 +194,6 @@ func (s *PasskeyService) BeginRegistration(
 		return nil, "", err
 	}
 	return s.beginRegistration(ctx, user, passkeySessionRegistration, "")
-}
-
-// BeginTotpMigrationRegistration starts passkey enrollment after its caller
-// has verified the account's existing TOTP code for this browser session.
-func (s *PasskeyService) BeginTotpMigrationRegistration(
-	ctx context.Context, userID int64, browserSessionID string,
-) (*protocol.CredentialCreation, string, error) {
-	if err := s.requireEnabled(); err != nil {
-		return nil, "", err
-	}
-	if strings.TrimSpace(browserSessionID) == "" {
-		return nil, "", ErrPasskeySession
-	}
-	user, err := s.activeUser(ctx, userID)
-	if err != nil {
-		return nil, "", err
-	}
-	if !user.TotpEnabled || user.TotpSecretEncrypted == nil {
-		return nil, "", ErrTotpNotSetup
-	}
-	return s.beginRegistration(ctx, user, passkeySessionMigrationRegistration, browserSessionID)
 }
 
 // BeginVerifiedRegistration starts additional enrollment for an already
@@ -289,15 +264,6 @@ func (s *PasskeyService) FinishRegistration(
 	return s.finishRegistration(ctx, userID, passkeySessionRegistration, "", sessionToken, name, request)
 }
 
-func (s *PasskeyService) FinishTotpMigrationRegistration(
-	ctx context.Context, userID int64, browserSessionID, sessionToken, name string, request *http.Request,
-) (*PasskeyCredentialSummary, error) {
-	if strings.TrimSpace(browserSessionID) == "" {
-		return nil, ErrPasskeySession
-	}
-	return s.finishRegistration(ctx, userID, passkeySessionMigrationRegistration, browserSessionID, sessionToken, name, request)
-}
-
 func (s *PasskeyService) FinishVerifiedRegistration(
 	ctx context.Context, userID int64, browserSessionID, sessionToken, name string, request *http.Request,
 ) (*PasskeyCredentialSummary, error) {
@@ -325,10 +291,6 @@ func (s *PasskeyService) finishRegistration(
 	case passkeySessionRegistration:
 		if user.PasskeyRequired {
 			return nil, ErrPasskeyManagementProof
-		}
-	case passkeySessionMigrationRegistration:
-		if !user.TotpEnabled || user.TotpSecretEncrypted == nil {
-			return nil, ErrTotpNotSetup
 		}
 	case passkeySessionVerifiedRegistration:
 		if !user.PasskeyRequired {
@@ -498,7 +460,7 @@ func (s *PasskeyService) FinishAssertion(
 
 func validPasskeyAssertionPurpose(purpose string) bool {
 	switch purpose {
-	case PasskeyPurposeStepUp, PasskeyPurposeAuditClear, PasskeyPurposeTotpMigration:
+	case PasskeyPurposeStepUp, PasskeyPurposeAuditClear:
 		return true
 	default:
 		return false
@@ -560,17 +522,12 @@ func (s *PasskeyService) HasCredentials(ctx context.Context, userID int64) (bool
 	return len(records) != 0, err
 }
 
-// MigrateTotp commits the account switch after the caller verifies the old
-// TOTP and a passkey assertion. The repository rechecks the encrypted secret
-// and verified credential in its transaction before retiring the old factor.
-func (s *PasskeyService) MigrateTotp(ctx context.Context, userID int64, expectedEncryptedTOTP string, credentialID []byte) error {
-	if err := s.requireEnabled(); err != nil {
-		return err
+func (s *PasskeyService) RequiresPasskey(ctx context.Context, userID int64) (bool, error) {
+	user, err := s.activeUser(ctx, userID)
+	if err != nil {
+		return false, err
 	}
-	if userID <= 0 || expectedEncryptedTOTP == "" || len(credentialID) == 0 {
-		return ErrPasskeyAssertion
-	}
-	return s.repo.MigrateTotp(ctx, userID, expectedEncryptedTOTP, credentialID)
+	return user.PasskeyRequired, nil
 }
 
 func (s *PasskeyService) List(ctx context.Context, userID int64) ([]PasskeyCredentialSummary, error) {

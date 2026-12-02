@@ -876,7 +876,7 @@ const { t } = useI18n()
 const appStore = useAppStore()
 
 // 这些操作都挂在强制 step-up 门上（见 deploy/ADMIN_STEP_UP.md）。
-// 取消验证不是失败，不能报错；TOTP 未启用/机器凭证要给出能照做的原因，
+// 取消验证不是失败，不能报错；缺少通行密钥/机器凭证要给出能照做的原因，
 // 否则用户只能看到「分配失败」这种什么也没说的兜底文案。
 const showActionError = (error: unknown, fallback: string) => {
   const key = stepUpFailureKey(error)

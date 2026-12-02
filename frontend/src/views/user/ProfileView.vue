@@ -43,8 +43,7 @@
         :user-email="user.email"
       />
 
-      <ProfileTotpCard v-if="!totpRetirementEnabled" />
-      <ProfilePasskeyCard :enabled="passkeyEnabled" :retire-totp="totpRetirementEnabled" />
+      <ProfilePasskeyCard :enabled="passkeyEnabled" :passkey-required="user?.passkey_required" />
     </div>
   </AppLayout>
 </template>
@@ -57,7 +56,6 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import ProfileBalanceNotifyCard from '@/components/user/profile/ProfileBalanceNotifyCard.vue'
 import ProfileInfoCard from '@/components/user/profile/ProfileInfoCard.vue'
 import ProfilePasswordForm from '@/components/user/profile/ProfilePasswordForm.vue'
-import ProfileTotpCard from '@/components/user/profile/ProfileTotpCard.vue'
 import ProfilePasskeyCard from '@/components/user/profile/ProfilePasskeyCard.vue'
 import { isWeChatWebOAuthEnabled } from '@/api/auth'
 import { useAppStore } from '@/stores/app'
@@ -79,9 +77,6 @@ const wechatOAuthMPEnabled = ref<boolean | undefined>(undefined)
 const oidcOAuthEnabled = ref(false)
 const oidcOAuthProviderName = ref('OIDC')
 const passkeyEnabled = ref(false)
-const totpRetirementEnabled = computed(
-  () => appStore.cachedPublicSettings?.totp_retirement_enabled === true
-)
 
 onMounted(async () => {
   const profileRefresh = authStore.refreshUser().catch((error) => {

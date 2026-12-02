@@ -175,11 +175,6 @@ type UserRepository interface {
 	RemoveGroupFromUserAllowedGroups(ctx context.Context, userID int64, groupID int64) error
 	ListUserAuthIdentities(ctx context.Context, userID int64) ([]UserAuthIdentityRecord, error)
 	UnbindUserAuthProvider(ctx context.Context, userID int64, provider string) error
-
-	// TOTP 双因素认证
-	UpdateTotpSecret(ctx context.Context, userID int64, encryptedSecret *string) error
-	EnableTotp(ctx context.Context, userID int64) error
-	DisableTotp(ctx context.Context, userID int64) error
 }
 
 // RegistrationEmailDomainRepository 是生产用户仓储为非白名单域名单账户兜底策略提供的可选能力。

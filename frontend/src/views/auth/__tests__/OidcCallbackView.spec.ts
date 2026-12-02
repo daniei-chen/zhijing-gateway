@@ -12,7 +12,6 @@ const clearPendingAuthSession = vi.fn()
 const exchangePendingOAuthCompletion = vi.fn()
 const completeOIDCOAuthRegistration = vi.fn()
 const getPublicSettings = vi.fn()
-const login2FA = vi.fn()
 const apiClientPost = vi.fn()
 const sendVerifyCode = vi.fn()
 const sendPendingOAuthVerifyCode = vi.fn()
@@ -69,7 +68,6 @@ vi.mock('@/api/auth', async () => {
     exchangePendingOAuthCompletion: (...args: any[]) => exchangePendingOAuthCompletion(...args),
     completeOIDCOAuthRegistration: (...args: any[]) => completeOIDCOAuthRegistration(...args),
     getPublicSettings: (...args: any[]) => getPublicSettings(...args),
-    login2FA: (...args: any[]) => login2FA(...args),
     sendVerifyCode: (...args: any[]) => sendVerifyCode(...args),
     sendPendingOAuthVerifyCode: (...args: any[]) => sendPendingOAuthVerifyCode(...args)
   }
@@ -86,7 +84,6 @@ describe('OidcCallbackView', () => {
     exchangePendingOAuthCompletion.mockReset()
     completeOIDCOAuthRegistration.mockReset()
     getPublicSettings.mockReset()
-    login2FA.mockReset()
     apiClientPost.mockReset()
     sendVerifyCode.mockReset()
     sendPendingOAuthVerifyCode.mockReset()
@@ -635,56 +632,4 @@ describe('OidcCallbackView', () => {
     expect(replace).toHaveBeenCalledWith('/profile/security')
   })
 
-  it('handles bind-login 2FA challenge before redirecting', async () => {
-    exchangePendingOAuthCompletion.mockResolvedValue({
-      error: 'adopt_existing_user_by_email',
-      redirect: '/profile',
-      email: 'existing@example.com',
-      adoption_required: true,
-      suggested_display_name: 'OIDC Nick',
-      suggested_avatar_url: 'https://cdn.example/oidc.png'
-    })
-    apiClientPost.mockResolvedValue({
-      data: {
-        requires_2fa: true,
-        temp_token: 'temp-123',
-        user_email_masked: 'o***g@example.com'
-      }
-    })
-    login2FA.mockResolvedValue({
-      access_token: '2fa-access-token'
-    })
-    setToken.mockResolvedValue({})
-
-    const wrapper = mount(OidcCallbackView, {
-      global: {
-        stubs: {
-          AuthLayout: { template: '<div><slot /></div>' },
-          Icon: true,
-          RouterLink: { template: '<a><slot /></a>' },
-          transition: false
-        }
-      }
-    })
-
-    await flushPromises()
-
-    await wrapper.get('[data-testid="oidc-bind-login-password"]').setValue('secret-password')
-    await wrapper.get('[data-testid="oidc-bind-login-submit"]').trigger('click')
-    await flushPromises()
-
-    expect(wrapper.text()).toContain('o***g@example.com')
-    expect(login2FA).not.toHaveBeenCalled()
-
-    await wrapper.get('[data-testid="oidc-bind-login-totp"]').setValue('123456')
-    await wrapper.get('[data-testid="oidc-bind-login-totp-submit"]').trigger('click')
-    await flushPromises()
-
-    expect(login2FA).toHaveBeenCalledWith({
-      temp_token: 'temp-123',
-      totp_code: '123456'
-    })
-    expect(setToken).toHaveBeenCalledWith('2fa-access-token')
-    expect(replace).toHaveBeenCalledWith('/profile')
-  })
 })
