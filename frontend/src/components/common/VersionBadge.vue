@@ -143,8 +143,16 @@
                 <p class="text-gray-500 dark:text-dark-400">{{ t('version.upstreamHint') }}</p>
               </section>
 
+              <DockerUpgradePanel
+                v-if="appStore.dockerUpgradeManaged && authStore.isAuthenticated"
+                :current-version="currentVersion"
+                :target-version="dockerTargetVersion"
+                :manifest-missing="hasUpdate && !appStore.versionCheckFailed && !appStore.dockerImageAvailable"
+                @settled="appStore.fetchVersion(true)"
+              />
+
               <!-- Priority 1: Update error (must check before hasUpdate) -->
-              <div v-if="updateError" class="space-y-2">
+              <div v-else-if="updateError" class="space-y-2">
                 <div
                   class="flex items-center gap-3 rounded-lg border border-red-200 bg-red-50 p-3 dark:border-red-800/50 dark:bg-red-900/20"
                 >
@@ -681,6 +689,7 @@ import {
 } from '@/api/admin/system'
 import { useClipboard } from '@/composables/useClipboard'
 import Icon from '@/components/icons/Icon.vue'
+import DockerUpgradePanel from './DockerUpgradePanel.vue'
 
 const GITHUB_REPO = 'daniei-chen/zhijing-gateway'
 // Match the image in deploy/docker-compose.yml. Release tags omit the "v" prefix.
@@ -712,6 +721,11 @@ const hasUpdate = computed(() => appStore.hasUpdate)
 const releaseInfo = computed(() => appStore.releaseInfo)
 const buildType = computed(() => appStore.buildType)
 const upstream = computed(() => appStore.upstreamVersion)
+const dockerTargetVersion = computed(() =>
+  hasUpdate.value && appStore.dockerImageAvailable && !appStore.versionCheckFailed
+    ? latestVersion.value
+    : ''
+)
 const localUpToDate = computed(() =>
   appStore.versionLoaded && Boolean(latestVersion.value) && !hasUpdate.value && !appStore.versionCheckFailed
 )

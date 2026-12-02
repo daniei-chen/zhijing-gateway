@@ -813,6 +813,8 @@ type SecurityConfig struct {
 	// AdminSystemUpdate gates POST /api/v1/admin/system/update, which replaces the
 	// running service binary. Closed by default; see AdminSystemUpdateConfig.
 	AdminSystemUpdate AdminSystemUpdateConfig `mapstructure:"admin_system_update"`
+	// DockerUpgradeSocket opts in to the host release agent over a local Unix socket.
+	DockerUpgradeSocket string `mapstructure:"docker_upgrade_socket"`
 	// TrustForwardedIPForAPIKeyACL enables legacy raw forwarded-header takeover.
 	// When disabled, server.trusted_proxies is authoritative for all client-IP consumers.
 	TrustForwardedIPForAPIKeyACL  bool                                       `mapstructure:"trust_forwarded_ip_for_api_key_acl"`
@@ -2305,6 +2307,7 @@ func setDefaults() {
 	// /admin/system/update 会用下载的二进制替换正在运行的服务（≈ 主机代码执行）：
 	// 默认关闭，开启后也只放行回环对端（本机反向代理 / 同机运维）。
 	viper.SetDefault("security.admin_system_update.enabled", false)
+	viper.SetDefault("security.docker_upgrade_socket", "")
 	viper.SetDefault("security.admin_system_update.allow_cidrs", []string{"127.0.0.1/32", "::1/128"})
 
 	// Security - disable direct fallback on proxy error

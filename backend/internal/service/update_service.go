@@ -87,13 +87,14 @@ func (s *UpdateService) CheckUpstream(ctx context.Context, force bool) UpstreamU
 
 // UpdateInfo contains update information
 type UpdateInfo struct {
-	CurrentVersion string       `json:"current_version"`
-	LatestVersion  string       `json:"latest_version"`
-	HasUpdate      bool         `json:"has_update"`
-	ReleaseInfo    *ReleaseInfo `json:"release_info,omitempty"`
-	Cached         bool         `json:"cached"`
-	Warning        string       `json:"warning,omitempty"`
-	BuildType      string       `json:"build_type"` // "source" or "release"
+	CurrentVersion       string       `json:"current_version"`
+	LatestVersion        string       `json:"latest_version"`
+	HasUpdate            bool         `json:"has_update"`
+	ReleaseInfo          *ReleaseInfo `json:"release_info,omitempty"`
+	Cached               bool         `json:"cached"`
+	Warning              string       `json:"warning,omitempty"`
+	BuildType            string       `json:"build_type"` // "source" or "release"
+	DockerImageAvailable bool         `json:"docker_image_available,omitempty"`
 }
 
 // ReleaseInfo contains GitHub release details
@@ -428,6 +429,8 @@ func (s *UpdateService) fetchLatestRelease(ctx context.Context) (*UpdateInfo, er
 		CurrentVersion: s.currentVersion,
 		LatestVersion:  latestVersion,
 		HasUpdate:      compareVersions(s.currentVersion, latestVersion) < 0,
+		DockerImageAvailable: !release.Draft && !release.Prerelease &&
+			release.TagName == "v"+latestVersion && validDockerVersion(latestVersion) && hasDockerReleaseAsset(assets),
 		ReleaseInfo: &ReleaseInfo{
 			Name:        release.Name,
 			Body:        release.Body,
@@ -608,9 +611,10 @@ func (s *UpdateService) getFromCache(ctx context.Context) (*UpdateInfo, error) {
 	}
 
 	var cached struct {
-		Latest      string       `json:"latest"`
-		ReleaseInfo *ReleaseInfo `json:"release_info"`
-		Timestamp   int64        `json:"timestamp"`
+		Latest               string       `json:"latest"`
+		ReleaseInfo          *ReleaseInfo `json:"release_info"`
+		Timestamp            int64        `json:"timestamp"`
+		DockerImageAvailable bool         `json:"docker_image_available,omitempty"`
 	}
 	if err := json.Unmarshal([]byte(data), &cached); err != nil {
 		return nil, err
@@ -621,24 +625,27 @@ func (s *UpdateService) getFromCache(ctx context.Context) (*UpdateInfo, error) {
 	}
 
 	return &UpdateInfo{
-		CurrentVersion: s.currentVersion,
-		LatestVersion:  cached.Latest,
-		HasUpdate:      compareVersions(s.currentVersion, cached.Latest) < 0,
-		ReleaseInfo:    cached.ReleaseInfo,
-		Cached:         true,
-		BuildType:      s.buildType,
+		CurrentVersion:       s.currentVersion,
+		LatestVersion:        cached.Latest,
+		HasUpdate:            compareVersions(s.currentVersion, cached.Latest) < 0,
+		ReleaseInfo:          cached.ReleaseInfo,
+		Cached:               true,
+		BuildType:            s.buildType,
+		DockerImageAvailable: cached.DockerImageAvailable,
 	}, nil
 }
 
 func (s *UpdateService) saveToCache(ctx context.Context, info *UpdateInfo) {
 	cacheData := struct {
-		Latest      string       `json:"latest"`
-		ReleaseInfo *ReleaseInfo `json:"release_info"`
-		Timestamp   int64        `json:"timestamp"`
+		Latest               string       `json:"latest"`
+		ReleaseInfo          *ReleaseInfo `json:"release_info"`
+		Timestamp            int64        `json:"timestamp"`
+		DockerImageAvailable bool         `json:"docker_image_available,omitempty"`
 	}{
-		Latest:      info.LatestVersion,
-		ReleaseInfo: info.ReleaseInfo,
-		Timestamp:   time.Now().Unix(),
+		Latest:               info.LatestVersion,
+		ReleaseInfo:          info.ReleaseInfo,
+		Timestamp:            time.Now().Unix(),
+		DockerImageAvailable: info.DockerImageAvailable,
 	}
 
 	data, _ := json.Marshal(cacheData)

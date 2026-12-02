@@ -101,3 +101,13 @@ func TestLoadAdminSystemUpdateGateFromEnvironment(t *testing.T) {
 	require.True(t, cfg.Security.AdminSystemUpdate.Enabled)
 	require.Equal(t, []string{"127.0.0.1/32", "175.27.132.225/32"}, cfg.Security.AdminSystemUpdate.AllowCIDRs)
 }
+
+func TestLoadDockerUpgradeSocketFromEnvironment(t *testing.T) {
+	resetViperWithJWTSecret(t)
+	t.Setenv("SECURITY_DOCKER_UPGRADE_SOCKET", "/run/zhijing-upgrade/agent.sock")
+
+	cfg, err := Load()
+	require.NoError(t, err)
+	require.Equal(t, "/run/zhijing-upgrade/agent.sock", cfg.Security.DockerUpgradeSocket)
+	require.False(t, cfg.Security.AdminSystemUpdate.Enabled)
+}

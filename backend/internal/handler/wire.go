@@ -170,6 +170,9 @@ func ProvideSystemHandler(
 	userService *service.UserService,
 ) *admin.SystemHandler {
 	h := admin.NewSystemHandler(updateService, lockService)
+	if cfg.Security.DockerUpgradeSocket != "" {
+		h.SetDockerUpgrade(service.NewDockerUpgradeClient(cfg.Security.DockerUpgradeSocket))
+	}
 	h.SetUpdateGate(middleware.NewAdminSystemUpdateGate(
 		middleware.AdminSystemUpdatePolicy{
 			Enabled:        cfg.Security.AdminSystemUpdate.Enabled,

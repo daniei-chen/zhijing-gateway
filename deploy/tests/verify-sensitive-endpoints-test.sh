@@ -83,22 +83,15 @@ grep -q -- '--insecure' "${curl_log}" || {
 }
 rm -rf "${curl_args_dir}"
 
-# 3) 发布脚本里的安全检查失败必须回切 upstream，不能直接 die：切换后再 die 会把
-#    新 upstream 留在生产上（rollback 只挂在 ERR 上，显式 exit 不触发它）。
+# 3) 安全检查失败必须退出，由统一的 EXIT trap 回切 upstream。
 zd_script="${REPO_ROOT}/deploy/zhijing/zero-downtime-deploy.sh"
 [[ -f "${zd_script}" ]] || fail "missing ${zd_script}"
 verify_block=$(awk '/VERIFY_SENSITIVE_ENDPOINTS:-0/,/^fi$/' "${zd_script}")
-[[ -n "${verify_block}" ]] || fail "zero-downtime-deploy.sh has no VERIFY_SENSITIVE_ENDPOINTS block"
-grep -q 'restore_previous_upstream' <<<"${verify_block}" || {
-  printf '%s\n' "${verify_block}" >&2
-  fail "a failed sensitive-endpoint check must restore the previous upstream"
-}
-if grep -q '|| die' <<<"${verify_block}"; then
-  printf '%s\n' "${verify_block}" >&2
-  fail "a failed sensitive-endpoint check must not just die after the upstream switch"
-fi
-grep -q '^restore_previous_upstream() {' "${zd_script}" || \
-  fail "zero-downtime-deploy.sh must define restore_previous_upstream"
+grep -q 'die "sensitive endpoint' <<<"${verify_block}" ||
+  fail "a failed sensitive-endpoint check must fail the rollout"
+grep -q '^trap finish EXIT$' "${zd_script}" &&
+  grep -q 'restore_previous_upstream "\$nginx_backup"' "${zd_script}" ||
+  fail "a failed rollout must restore the previous upstream"
 
 command -v python3 >/dev/null 2>&1 || {
   printf 'SKIP: python3 unavailable; stub server checks skipped\n'

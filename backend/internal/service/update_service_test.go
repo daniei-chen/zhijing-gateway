@@ -185,3 +185,30 @@ func TestUpdateServiceRollbackToVersionAcceptsVPrefix(t *testing.T) {
 	require.NotErrorIs(t, err, ErrRollbackVersionNotAllowed)
 	require.Contains(t, err.Error(), "no compatible release found")
 }
+
+func TestCheckUpdateAdvertisesOnlyStableZhijingDockerReleases(t *testing.T) {
+	asset := GitHubAsset{Name: dockerReleaseAsset}
+	for _, test := range []struct {
+		name      string
+		release   GitHubRelease
+		available bool
+	}{
+		{"stable", GitHubRelease{TagName: "v0.2.27", Assets: []GitHubAsset{asset}}, true},
+		{"older release without manifest", GitHubRelease{TagName: "v0.2.26"}, false},
+		{"draft", GitHubRelease{TagName: "v0.2.27", Draft: true, Assets: []GitHubAsset{asset}}, false},
+		{"prerelease", GitHubRelease{TagName: "v0.2.27-rc.1", Prerelease: true, Assets: []GitHubAsset{asset}}, false},
+		{"invalid version", GitHubRelease{TagName: "v0.2", Assets: []GitHubAsset{asset}}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			svc := NewUpdateService(&updateServiceCacheStub{}, &updateServiceGitHubClientStub{release: &test.release}, "0.2.25", "release")
+			info, err := svc.CheckUpdate(context.Background(), true)
+			require.NoError(t, err)
+			require.Equal(t, test.available, info.DockerImageAvailable)
+
+			cached, err := svc.CheckUpdate(context.Background(), false)
+			require.NoError(t, err)
+			require.True(t, cached.Cached)
+			require.Equal(t, test.available, cached.DockerImageAvailable)
+		})
+	}
+}

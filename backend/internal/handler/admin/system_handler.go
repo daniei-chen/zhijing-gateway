@@ -18,8 +18,9 @@ import (
 
 // SystemHandler handles system-related operations
 type SystemHandler struct {
-	updateSvc systemUpdateService
-	lockSvc   *service.SystemOperationLockService
+	updateSvc     systemUpdateService
+	lockSvc       *service.SystemOperationLockService
+	dockerUpgrade *service.DockerUpgradeClient
 	// updateGate 是 POST /system/update 的应用层硬门（默认关闭 + 对端 CIDR +
 	// 强制 step-up），由 wire 注入；见 middleware.NewAdminSystemUpdateGate。
 	updateGate gin.HandlerFunc
@@ -73,6 +74,10 @@ func (h *SystemHandler) SetUpdateGate(gate gin.HandlerFunc) {
 	h.updateGate = gate
 }
 
+func (h *SystemHandler) SetDockerUpgrade(client *service.DockerUpgradeClient) {
+	h.dockerUpgrade = client
+}
+
 // UpdateGate 返回 POST /system/update 的应用层硬门。未装配时 fail-closed：
 // 这个端点会替换服务二进制，宁可直接拒绝，也不能因为装配缺失而放行。
 func (h *SystemHandler) UpdateGate() gin.HandlerFunc {
@@ -113,8 +118,9 @@ func (h *SystemHandler) CheckUpdates(c *gin.Context) {
 	}
 	response.Success(c, struct {
 		*service.UpdateInfo
-		Upstream service.UpstreamUpdateInfo `json:"upstream"`
-	}{UpdateInfo: info, Upstream: <-upstream})
+		Upstream             service.UpstreamUpdateInfo `json:"upstream"`
+		DockerUpgradeManaged bool                       `json:"docker_upgrade_managed,omitempty"`
+	}{UpdateInfo: info, Upstream: <-upstream, DockerUpgradeManaged: h.dockerUpgrade != nil})
 }
 
 // PerformUpdate downloads and applies the update
