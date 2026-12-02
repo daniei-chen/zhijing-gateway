@@ -421,6 +421,7 @@ jobs:
       # 显式模块路径 + "Ran N tests" 下限：discover -p 匹配不到文件时退 0，
       # 这个必检会静默变绿。说明见 .github/release-tools/run-tests.sh。
       - run: bash .github/release-tools/run-tests.sh
+      - run: python3 deploy/tests/docker_upgrade_test.py -v
       - run: python tools/check-pnpm-audit-exceptions-test.py -v
       # 必检守卫用 yaml.safe_load 解析 workflow 再断言键（正则挡不住 `needs :` 这类
       # 等价写法）。PyYAML==6.0.3 就在上面那条 requirements 里钉死，零网络。

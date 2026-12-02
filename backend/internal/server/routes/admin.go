@@ -688,6 +688,8 @@ func registerSystemRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAut
 		system.GET("/version", h.Admin.System.GetVersion)
 		system.GET("/check-updates", h.Admin.System.CheckUpdates)
 		system.GET("/rollback-versions", h.Admin.System.GetRollbackVersions)
+		system.GET("/docker-upgrade", h.Admin.System.DockerUpgradeStatus)
+		system.POST("/docker-upgrade", gin.HandlerFunc(forcedStepUpAuth), h.Admin.System.StartDockerUpgrade)
 		// 三个写操作会触发服务升级/回滚/重启，属最高危动作 —— 挂 step-up 2FA（补丁 P2-02）。
 		// 是否真正要求二次验证由 settings.step_up_enabled 控制，默认关闭时行为不变。
 		// /update 额外挂应用层硬门：默认关闭 + 对端 CIDR 白名单 + 强制 step-up，

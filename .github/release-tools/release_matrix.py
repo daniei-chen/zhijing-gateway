@@ -97,9 +97,14 @@ def generate_config(args):
         data['archives'] = []
         extra = [{'glob': 'release-input/zhijing-gateway_*.tar.gz'}, {'glob': 'release-input/zhijing-gateway_*.zip'}]
         if args.simple:
+            extra = []
             data['checksum'] = {'disable': True}
-        else:
+        if args.docker_release:
+            extra.append({'glob': 'release-input/docker-release.json'})
+            data['release'].pop('skip_upload', None)
+        if extra:
             data['release']['extra_files'] = extra
+        if not args.simple:
             data['checksum'] = {'name_template': 'checksums.txt', 'algorithm': 'sha256', 'extra_files': extra}
     Path(args.output).write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding='utf-8')
 
@@ -167,6 +172,7 @@ def main():
     p.add_argument('--goos')
     p.add_argument('--goarch')
     p.add_argument('--simple', action='store_true')
+    p.add_argument('--docker-release', action='store_true')
     p.add_argument('--output', required=True)
     p.set_defaults(run=generate_config)
     p = commands.add_parser('collect')

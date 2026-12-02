@@ -48,6 +48,8 @@ export const useAppStore = defineStore('app', () => {
   const releaseInfo = ref<ReleaseInfo | null>(null)
   const upstreamVersion = ref<UpstreamVersionInfo | null>(null)
   const versionCheckFailed = ref(false)
+  const dockerUpgradeManaged = ref(false)
+  const dockerImageAvailable = ref(false)
   let versionSnapshot: VersionInfo | null = null
   let versionFetchedAt = 0
   let versionRequest: Promise<VersionInfo | null> | null = null
@@ -267,6 +269,8 @@ export const useAppStore = defineStore('app', () => {
         releaseInfo.value = data.release_info || null
         upstreamVersion.value = data.upstream || null
         versionCheckFailed.value = Boolean(data.warning)
+        dockerUpgradeManaged.value = data.docker_upgrade_managed === true
+        dockerImageAvailable.value = data.docker_image_available === true
         versionSnapshot = data
         versionFetchedAt = startedAt
         versionLoaded.value = true
@@ -306,6 +310,8 @@ export const useAppStore = defineStore('app', () => {
     releaseInfo.value = null
     upstreamVersion.value = null
     versionCheckFailed.value = false
+    dockerUpgradeManaged.value = false
+    dockerImageAvailable.value = false
   }
 
   // ==================== Public Settings Management ====================
@@ -489,6 +495,8 @@ export const useAppStore = defineStore('app', () => {
     releaseInfo,
     upstreamVersion,
     versionCheckFailed,
+    dockerUpgradeManaged,
+    dockerImageAvailable,
 
     // Computed
     hasActiveToasts,

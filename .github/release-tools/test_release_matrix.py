@@ -73,16 +73,18 @@ class ReleaseMatrixTest(unittest.TestCase):
         for simple in (False, True):
             with self.subTest(simple=simple):
                 original = release.config(simple)
-                release.generate_config(argparse.Namespace(mode='publish', simple=simple, output='publisher.yaml'))
+                release.generate_config(argparse.Namespace(mode='publish', simple=simple, docker_release=True, output='publisher.yaml'))
                 data = yaml.safe_load(Path('publisher.yaml').read_text(encoding='utf-8'))
                 self.assertTrue(data['builds'][0]['skip'])
                 self.assertFalse(data['archives'])
                 self.assertFalse(data['dockers'])
                 self.assertEqual(data['release']['header'], original['release']['header'])
                 self.assertEqual(data['release']['footer'], original['release']['footer'])
+                self.assertIn({'glob': 'release-input/docker-release.json'}, data['release']['extra_files'])
                 if simple:
                     self.assertTrue(data['checksum']['disable'])
-                    self.assertTrue(data['release']['skip_upload'])
+                    self.assertFalse(data['release'].get('skip_upload', False))
+                    self.assertEqual(len(data['release']['extra_files']), 1)
                 else:
                     self.assertEqual(data['checksum']['extra_files'], data['release']['extra_files'])
 
@@ -163,8 +165,19 @@ class ReleaseMatrixTest(unittest.TestCase):
     def test_published_full_and_simple_image_tags(self):
         fake_bin = Path('bin')
         fake_bin.mkdir()
+        Path('release-input').mkdir()
         docker = fake_bin / 'docker'
-        docker.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$DOCKER_LOG"\n')
+        docker.write_text("""#!/bin/sh
+printf '%s\\n' "$*" >> "$DOCKER_LOG"
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = --metadata-file ]; then
+    shift
+    digest=$(printf '%064d' 1)
+    printf '{"containerimage.digest":"sha256:%s"}\\n' "$digest" > "$1"
+  fi
+  shift
+done
+""")
         docker.chmod(0o755)
         for simple in (False, True):
             with self.subTest(simple=simple):
@@ -175,6 +188,11 @@ class ReleaseMatrixTest(unittest.TestCase):
                        'DRY_RUN': 'false', 'SIMPLE_RELEASE': str(simple).lower(), 'DOCKERHUB_USERNAME': 'fixturehub'}
                 subprocess.run(['bash', str(ROOT / '.github/release-tools/release-images.sh')], env=env, check=True)
                 log = log_path.read_text()
+                manifest = json.loads(Path('release-input/docker-release.json').read_text())
+                self.assertEqual(manifest['commit'], 'a' * 40)
+                self.assertEqual(manifest['version'], '9.8.7')
+                self.assertEqual(set(manifest['images']), {'amd64'} if simple else {'amd64', 'arm64'})
+                self.assertEqual(set(manifest['images'].values()), {'sha256:' + '1'.zfill(64)})
                 self.assertIn('--push', log)
                 self.assertEqual(log.count('buildx build'), 1 if simple else 2)
                 if simple:

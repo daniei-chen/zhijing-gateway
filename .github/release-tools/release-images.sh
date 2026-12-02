@@ -22,7 +22,7 @@ for arch in "${arches[@]}"; do
   if [[ ${DRY_RUN:-false} == true ]]; then
     args+=(--output "type=oci,dest=$RUNNER_TEMP/zhijing-gateway-$arch.oci.tar")
   else
-    args+=(--push)
+    args+=(--push --metadata-file "$RUNNER_TEMP/docker-$arch.json")
   fi
   docker buildx build "${args[@]}" ".release-context/$arch"
 done
@@ -35,4 +35,28 @@ if [[ ${DRY_RUN:-false} != true && ${SIMPLE_RELEASE:-false} != true ]]; then
       --tag "$registry:$major.$minor" --tag "$registry:$major" \
       "$registry:$RELEASE_VERSION-amd64" "$registry:$RELEASE_VERSION-arm64"
   done
+fi
+
+# Bind each platform to the digest returned by the build that pushed it.
+if [[ ${DRY_RUN:-false} != true ]]; then
+  python3 - "${arches[@]}" <<'MANIFEST'
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+metadata = Path(os.environ['RUNNER_TEMP'])
+images = {}
+for arch in sys.argv[1:]:
+    digest = json.loads((metadata / f'docker-{arch}.json').read_text())['containerimage.digest']
+    if not re.fullmatch(r'sha256:[0-9a-f]{64}', digest):
+        raise ValueError(f'invalid published digest for {arch}')
+    images[arch] = digest
+Path('release-input/docker-release.json').write_text(json.dumps({
+    'version': os.environ['RELEASE_VERSION'],
+    'commit': os.environ['RELEASE_SHA'],
+    'images': images,
+}) + '\n')
+MANIFEST
 fi

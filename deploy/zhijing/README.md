@@ -88,3 +88,51 @@ deploy/zhijing/verify-sensitive-endpoints.sh --base-url https://<host>
 ```
 
 `zero-downtime-deploy.sh` 可以用 `VERIFY_SENSITIVE_ENDPOINTS=1` 把它接进发布流程（默认关闭）。
+
+## 控制台升级 Docker 网关
+
+控制台分别显示智境正式发布和 Sub2API 上游版本。管理员确认智境目标版本并完成现有会话的二次验证后，应用通过 Unix socket 提交该版本。宿主机从智境 GitHub 最新稳定发布下载 `docker-release.json`，核对发布附件的 SHA-256、Git tag 指向的完整提交和本机架构对应的 GHCR 摘要。完整发布和精简发布均由 Release 工作流从 Buildx 推送结果生成该附件。
+
+发布执行端只监听 Unix socket。套接字目录 `/var/lib/zhijing-upgrade/socket` 由 root 持有，访问限于专用组。目录持久化，Docker 可在宿主机重启后先启动容器，执行端随后重建套接字。宿主机按摘要拉取镜像，核对 OCI 来源、版本和提交，在独立 loopback 端口检查候选的就绪状态和 `/api/release`，再 reload Nginx。切流与观察期间会验证源站响应版本及业务错误计数。失败时回切并核验旧路由。宿主机保存任务状态和回切快照，执行端重启时会先处理未完成的回切。
+
+### JP147 后续部署顺序
+
+1. 发布包含本功能的智境正式镜像。确认 release 同时有 `docker-release.json`，并核查候选与当前版本能在同一 PostgreSQL、Redis 和数据挂载上并行运行。回切恢复的是 Nginx 路由，数据库迁移随镜像启动执行。
+2. 核对 JP147 的活动主实例、在线备实例、Nginx 源站及 PostgreSQL 容器参数，再安装 host agent。以下命令从拟部署提交的工作树根目录执行。
+
+   ```sh
+   getent group zhijing-upgrade >/dev/null || sudo groupadd --system zhijing-upgrade
+   sudo install -d -m 0755 -o root -g root /opt/zhijing-upgrade
+   sudo install -m 0755 -o root -g root \
+     deploy/zhijing/docker-upgrade-agent.py deploy/zhijing/zero-downtime-deploy.sh \
+     deploy/zhijing/verify-sensitive-endpoints.sh /opt/zhijing-upgrade/
+   sudo install -m 0644 -o root -g root deploy/zhijing/zhijing-docker-upgrade.service \
+     /etc/systemd/system/
+   ```
+
+   在 root 管理的 `/etc/zhijing-docker-upgrade.env` 配置 `NGINX_SITE`、`PUBLIC_HOST`、`PG_CONTAINER`、`PG_USER` 和 `PG_DB`。设置 `VERIFY_SENSITIVE_ENDPOINTS=1` 并验证源站现有拒绝清单，包括 `/api/v1/admin/system/update`。配置文件由 systemd 加载。
+
+   ```sh
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now zhijing-docker-upgrade.service
+   sudo curl --unix-socket /var/lib/zhijing-upgrade/socket/agent.sock http://localhost/
+   ```
+
+3. 用宿主机运维流程引导首次升级。用经核实的官方镜像摘要启动支持控制台升级的候选，沿用 `zero-downtime-deploy.sh` 的现有镜像、活动容器和 Nginx 参数，并设置 `UPGRADE_SOCKET_DIR=/var/lib/zhijing-upgrade/socket` 及 `UPGRADE_SOCKET_GID=$(getent group zhijing-upgrade | cut -d: -f3)`。脚本会给候选加专用组和只读 socket 目录，并设置 `SECURITY_DOCKER_UPGRADE_SOCKET=/run/zhijing-upgrade/agent.sock`。核对源站 `/readyz`、`/api/release`、主备路由和管理员读取 `GET /api/v1/admin/system/docker-upgrade`。原地换二进制的入口继续受现有 403 限制。
+4. 从同一提交构建独立的公网工作台。Release 工作流生成镜像内嵌的前端，工作台构建使用独立输出目录和 `/app-assets/` 基路径。
+
+   ```sh
+   workbench_dist=$(mktemp -d)
+   (
+     cd frontend
+     pnpm install --frozen-lockfile
+     pnpm run check:i18n
+     pnpm exec vue-tsc --noEmit
+     pnpm exec vite build --base=/app-assets/ --outDir "$workbench_dist"
+   )
+   sudo env DIST="$workbench_dist" PUBLIC_HOST="$PUBLIC_HOST" deploy/zhijing/deploy-workbench-static.sh
+   ```
+
+   用管理员登录工作台，打开版本菜单并刷新，核对当前版本、智境正式发布和上游基线。后续有更新的智境正式镜像时，确认目标、完成二次验证，等待宿主机任务给出结果。
+
+宿主机日志可用 `journalctl -u zhijing-docker-upgrade.service` 查看。若控制台显示回退未能通过验证，先排查源站 Nginx 和旧容器，再重启执行端恢复待处理快照。控制台会在确认恢复后重新接受升级。

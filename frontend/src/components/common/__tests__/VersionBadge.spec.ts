@@ -2,7 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { reactive } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import VersionBadge from '../VersionBadge.vue'
-import type { UpstreamVersionInfo } from '@/api/admin/system'
+import type { DockerUpgradeJob, UpstreamVersionInfo } from '@/api/admin/system'
 
 const VERSION_REFRESH_INTERVAL_MS = 15 * 60 * 1000
 const fetchVersion = vi.fn()
@@ -10,6 +10,8 @@ const app = reactive({
   versionLoading: false,
   versionLoaded: true,
   versionCheckFailed: false,
+  dockerUpgradeManaged: false,
+  dockerImageAvailable: false,
   currentVersion: '0.1.145',
   latestVersion: '0.1.145',
   hasUpdate: false,
@@ -21,9 +23,11 @@ const app = reactive({
 })
 const auth = reactive({ isAdmin: true, isAuthenticated: true })
 const route = reactive({ path: '/admin/dashboard' })
-const { performUpdate, getRollbackVersions } = vi.hoisted(() => ({
+const { performUpdate, getRollbackVersions, getDockerUpgradeStatus, startDockerUpgrade } = vi.hoisted(() => ({
   performUpdate: vi.fn(),
-  getRollbackVersions: vi.fn()
+  getRollbackVersions: vi.fn(),
+  getDockerUpgradeStatus: vi.fn(),
+  startDockerUpgrade: vi.fn()
 }))
 
 vi.mock('@/stores/app', () => ({ VERSION_REFRESH_INTERVAL_MS: 900_000 }))
@@ -41,6 +45,8 @@ vi.mock('vue-i18n', () => ({
 vi.mock('@/api/admin/system', () => ({
   performUpdate,
   getRollbackVersions,
+  getDockerUpgradeStatus,
+  startDockerUpgrade,
   restartService: vi.fn(),
   rollback: vi.fn()
 }))
@@ -63,6 +69,11 @@ describe('VersionBadge', () => {
     fetchVersion.mockReset().mockResolvedValue(null)
     performUpdate.mockReset().mockResolvedValue({ need_restart: false })
     getRollbackVersions.mockReset().mockResolvedValue({ versions: [{ version: '0.1.144' }] })
+    getDockerUpgradeStatus.mockReset().mockResolvedValue({ job: null })
+    startDockerUpgrade.mockReset()
+    app.dockerUpgradeManaged = false
+    app.dockerImageAvailable = false
+    app.versionCheckFailed = false
     auth.isAdmin = true
     auth.isAuthenticated = true
     route.path = '/admin/dashboard'
@@ -123,6 +134,52 @@ describe('VersionBadge', () => {
     await wrapper.vm.$nextTick()
     await wrapper.findAll('button').find((button) => button.text() === 'version.updateNow')!.trigger('click')
     expect(performUpdate).toHaveBeenCalledWith()
+  })
+
+  it('starts the confirmed official Docker update and refreshes after the host reports success', async () => {
+    app.dockerUpgradeManaged = true
+    app.dockerImageAvailable = true
+    app.hasUpdate = true
+    app.latestVersion = '0.2.27'
+    const running: DockerUpgradeJob = { id: 'host-job', version: '0.2.27', state: 'running' }
+    startDockerUpgrade.mockImplementation(async () => {
+      getDockerUpgradeStatus.mockResolvedValue({ job: running })
+      return running
+    })
+
+    const wrapper = mountBadge()
+    await wrapper.get('button[aria-expanded]').trigger('click')
+    await flushPromises()
+    const upgradeButton = () =>
+      wrapper.findAll('button').find((button) => button.text() === 'version.dockerUpgrade.start 0.2.27')
+    expect(wrapper.text()).not.toContain('version.updateNow')
+    expect(wrapper.text()).not.toContain('version.rollback')
+    await upgradeButton()!.trigger('click')
+    expect(startDockerUpgrade).not.toHaveBeenCalled()
+    await wrapper.findAll('button').find((button) => button.text() === 'common.confirm')!.trigger('click')
+    await flushPromises()
+    expect(startDockerUpgrade).toHaveBeenCalledWith('0.2.27')
+    expect(wrapper.text()).toContain('version.dockerUpgrade.running 0.2.27')
+    expect(upgradeButton()).toBeUndefined()
+    expect(performUpdate).not.toHaveBeenCalled()
+
+    getDockerUpgradeStatus.mockResolvedValue({ job: { ...running, state: 'succeeded' } })
+    await vi.advanceTimersByTimeAsync(4000)
+    await flushPromises()
+    expect(wrapper.text()).toContain('version.dockerUpgrade.succeeded 0.2.27')
+    expect(fetchVersion).toHaveBeenCalledWith(true)
+  })
+
+  it('keeps the Docker action unavailable when the latest release lacks a manifest', async () => {
+    app.dockerUpgradeManaged = true
+    app.hasUpdate = true
+    app.latestVersion = '0.2.27'
+    const wrapper = mountBadge()
+    await wrapper.get('button[aria-expanded]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('version.dockerUpgrade.manifestMissing')
+    expect(wrapper.text()).not.toContain('version.dockerUpgrade.start')
+    expect(wrapper.text()).not.toContain('version.updateNow')
   })
 
   it('polls only while the authenticated admin console is active and stops after unmount', async () => {

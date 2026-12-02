@@ -278,6 +278,7 @@ jobs:
       - name: Prepare publication-only GoReleaser config
         run: |
           args=(publish --output "$RUNNER_TEMP/goreleaser.publisher.yaml")
+          if [[ "$DRY_RUN" != true ]]; then args+=(--docker-release); fi
           if [[ "$SIMPLE_RELEASE" == true ]]; then args+=(--simple); fi
           python "$RUNNER_TEMP/release-tools/release_matrix.py" config "${args[@]}"
       - name: Publish existing archives and release notes

@@ -29,6 +29,8 @@ export interface VersionInfo {
   warning?: string
   build_type: string // "source" for manual builds, "release" for CI builds
   upstream?: UpstreamVersionInfo
+  docker_upgrade_managed?: boolean
+  docker_image_available?: boolean
 }
 
 /**
@@ -47,6 +49,22 @@ export async function checkUpdates(force = false): Promise<VersionInfo> {
   const { data } = await apiClient.get<VersionInfo>('/admin/system/check-updates', {
     params: force ? { force: 'true' } : undefined
   })
+  return data
+}
+
+export interface DockerUpgradeJob {
+  id: string
+  version: string
+  state: 'running' | 'succeeded' | 'failed' | 'rolled_back' | 'rollback_failed' | 'interrupted'
+}
+
+export async function getDockerUpgradeStatus(): Promise<{ job: DockerUpgradeJob | null }> {
+  const { data } = await apiClient.get<{ job: DockerUpgradeJob | null }>('/admin/system/docker-upgrade')
+  return data
+}
+
+export async function startDockerUpgrade(version: string): Promise<DockerUpgradeJob> {
+  const { data } = await apiClient.post<DockerUpgradeJob>('/admin/system/docker-upgrade', { version })
   return data
 }
 
@@ -114,6 +132,8 @@ export async function restartService(): Promise<{ message: string }> {
 export const systemAPI = {
   getVersion,
   checkUpdates,
+  getDockerUpgradeStatus,
+  startDockerUpgrade,
   performUpdate,
   getRollbackVersions,
   rollback,
