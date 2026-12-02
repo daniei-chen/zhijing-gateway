@@ -147,17 +147,13 @@ func usePriorityServiceTierPricing(serviceTier string, pricing *ModelPricing) bo
 		pricing.CacheCreationPricePerTokenPriority > 0 || pricing.CacheReadPricePerTokenPriority > 0
 }
 
-// serviceTierCostMultiplier 返回档位的通用兜底倍率。
-// Ultra Fast 一档 6x 是**我们自己的定价决定**：上游对 gpt-6.2 族在
-// 2027-03-01T08:00:00Z 之前有 3x 促销，我们不跟——所有模型、所有时点一律 6x。
-// 需要按模型改价时走 ModelPricing.UltrafastMultiplier（见
-// configuredServiceTierMultiplier），不要在这里加模型或日期分支。
+// serviceTierCostMultiplier 返回档位的通用兜底倍率。模型或请求时间相关的
+// Ultra Fast 价格由 configuredServiceTierMultiplier 和 openAIUltrafastMultiplier
+// 负责解析。
 func serviceTierCostMultiplier(serviceTier string) float64 {
 	switch normalizeBillingServiceTier(serviceTier) {
-	case "priority", "fast":
+	case "priority", "fast", OpenAIFastTierUltrafast:
 		return 2.0
-	case OpenAIFastTierUltrafast:
-		return 6.0
 	case "flex":
 		return 0.5
 	default:

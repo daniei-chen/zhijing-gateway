@@ -153,7 +153,7 @@ func groupBillsOpenAIFastAtStandard(apiKey *APIKey, account *Account, serviceTie
 
 func (usage OpenAIUsage) billingUsageTokens() UsageTokens {
 	creationTokens := usage.CacheCreationInputTokens
-	if !usage.cacheCreationInputTokensPresent && creationTokens <= 0 {
+	if creationTokens <= 0 {
 		creationTokens = max(usage.CacheCreation5mTokens, 0) + max(usage.CacheCreation1hTokens, 0)
 	}
 	tokens := UsageTokens{
@@ -168,12 +168,6 @@ func (usage OpenAIUsage) billingUsageTokens() UsageTokens {
 		CacheCreation12hTokens: usage.CacheCreation12hInputTokens,
 		CacheReadTokens:        usage.CacheReadInputTokens,
 		ImageOutputTokens:      usage.ImageOutputTokens,
-	}
-	if usage.cacheCreationInputTokensPresent && usage.CacheCreationInputTokens == 0 {
-		tokens.CacheCreation5mTokens = 0
-		tokens.CacheCreation1hTokens = 0
-		tokens.CacheCreation30mTokens = 0
-		tokens.CacheCreation12hTokens = 0
 	}
 	return tokens
 }

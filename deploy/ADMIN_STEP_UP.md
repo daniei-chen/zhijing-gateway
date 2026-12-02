@@ -169,7 +169,7 @@
 | `GET /api/v1/admin/proxies/data` | 返回上游账号/代理凭据原文 |
 | `GET /api/v1/admin/redeem-codes/export` | 卡密原文=可直接变现的资金凭证 |
 
-## 刻意不拦（334 条）
+## 刻意不拦（336 条）
 
 逐条在 `admin_step_up_classification` 测试表里；按类别汇总如下。**带「残留」的两行是已知缺口，
 不是判为安全**：

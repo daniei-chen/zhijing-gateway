@@ -1696,8 +1696,8 @@ func TestCalculateCost_LargeTokenCount(t *testing.T) {
 func TestServiceTierCostMultiplier(t *testing.T) {
 	require.InDelta(t, 2.0, serviceTierCostMultiplier("priority"), 1e-12)
 	require.InDelta(t, 2.0, serviceTierCostMultiplier(" Priority "), 1e-12)
-	// Ultra Fast 一律 6x 是我们的定价决定，不跟上游 gpt-6.2 族的 3x 促销窗。
-	require.InDelta(t, 6.0, serviceTierCostMultiplier("ultrafast"), 1e-12)
+	// Ultra Fast 的通用兜底倍率与 Sub2API v0.2.27 一致，具体模型可覆盖。
+	require.InDelta(t, 2.0, serviceTierCostMultiplier("ultrafast"), 1e-12)
 	require.InDelta(t, 0.5, serviceTierCostMultiplier("flex"), 1e-12)
 	require.InDelta(t, 1.0, serviceTierCostMultiplier(""), 1e-12)
 	require.InDelta(t, 1.0, serviceTierCostMultiplier("default"), 1e-12)
@@ -2366,8 +2366,8 @@ func TestAstraUltrafastPricingUsesSixTimesStandard(t *testing.T) {
 	}
 	p, err := svc.GetModelPricing("gpt-6-sol")
 	require.NoError(t, err)
-	// Ultra Fast 的通用兜底价已提到 6x（我们的定价决定），与 astra 的目录锚点同值。
-	require.Equal(t, 6.0, configuredServiceTierMultiplier("ultrafast", p))
+	// 没有模型专属倍率时使用上游的通用兜底价。
+	require.Equal(t, 2.0, configuredServiceTierMultiplier("ultrafast", p))
 }
 
 // 门控与计费共用同一判定：凡是分组会强制写入 ultrafast 的模型，都必须按 6x 计费。

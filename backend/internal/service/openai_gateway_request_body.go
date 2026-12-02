@@ -2313,9 +2313,17 @@ func openAIGroupForcedServiceTier(ctx context.Context, account *Account, model s
 				return OpenAIFastTierUltrafast
 			}
 			metadata, ok := account.GetUpstreamModelMetadata(base)
-			if ok && gjson.GetBytes(metadata.CodexToolCapabilities["service_tiers"], `#(id=="ultrafast")`).Exists() {
-				return OpenAIFastTierUltrafast
+			if ok {
+				if gjson.GetBytes(metadata.CodexToolCapabilities["service_tiers"], `#(id=="ultrafast")`).Exists() {
+					return OpenAIFastTierUltrafast
+				}
+				if openAIAccountDeclaresServiceTier(account, base, OpenAIFastTierPriority) {
+					logger.LegacyPrintf("service.openai", "[OpenAI Fast] group %d forces ultrafast but model %q only advertises priority; falling back", group.ID, model)
+					return OpenAIFastTierPriority
+				}
 			}
+			logger.LegacyPrintf("service.openai", "[OpenAI Fast] group %d forces ultrafast but model %q advertises no compatible service_tier; skipping forced tier", group.ID, model)
+			return ""
 		} else if openAIAccountDeclaresServiceTier(account, model, OpenAIFastTierUltrafast) {
 			return OpenAIFastTierUltrafast
 		}
