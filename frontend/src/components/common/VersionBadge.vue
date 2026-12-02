@@ -1,39 +1,31 @@
 <template>
-  <div class="relative">
+  <div ref="badgeRef" class="relative shrink-0">
     <!-- Admin: Full version badge with dropdown -->
     <template v-if="isAdmin">
       <button
         type="button"
         @click="toggleDropdown"
-        class="flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs transition-colors"
+        class="flex min-h-9 flex-col items-start justify-center whitespace-nowrap rounded-lg px-1.5 py-1 text-xs leading-tight transition-colors sm:px-2"
         :class="[
-          hasVersionNotice
-            ? 'bg-amber-100 text-amber-700 hover:bg-amber-200 dark:bg-amber-900/30 dark:text-amber-400 dark:hover:bg-amber-900/50'
+          badgeNotice
+            ? 'bg-amber-100 text-amber-800 hover:bg-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:hover:bg-amber-900/50'
             : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-dark-800 dark:text-dark-400 dark:hover:bg-dark-700'
         ]"
         :aria-expanded="dropdownOpen"
         :title="badgeTitle"
       >
-        <span v-if="currentVersion" class="font-medium">{{ formatVersion(currentVersion) }}</span>
-        <span
-          v-else
-          class="h-3 w-12 animate-pulse rounded bg-gray-200 font-medium dark:bg-dark-600"
-        ></span>
-        <!-- Update indicator -->
-        <span v-if="hasVersionNotice" class="relative flex h-2 w-2">
-          <span
-            class="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75"
-          ></span>
-          <span class="relative inline-flex h-2 w-2 rounded-full bg-amber-500"></span>
+        <span class="flex items-center gap-1 font-semibold">
+          <span :class="{ 'sr-only sm:not-sr-only': upstream?.latest_version }">Sub2API</span>
+          <span v-if="upstream?.latest_version">{{ formatVersion(upstream.latest_version) }}</span>
         </span>
+        <span v-if="badgeNotice" class="text-[11px]">{{ badgeNotice }}</span>
       </button>
 
       <!-- Dropdown -->
       <transition name="dropdown">
         <div
           v-if="dropdownOpen"
-          ref="dropdownRef"
-          class="absolute left-0 z-50 mt-2 overflow-hidden whitespace-normal rounded-xl border border-gray-200 bg-white shadow-lg transition-all duration-200 dark:border-dark-700 dark:bg-dark-800"
+          class="absolute right-0 z-50 mt-2 max-h-[calc(100dvh-7rem)] max-w-[calc(100vw-1rem)] overflow-y-auto whitespace-normal rounded-xl border border-gray-200 bg-white shadow-lg transition-all duration-200 dark:border-dark-700 dark:bg-dark-800"
           :class="rollbackPanelOpen && isReleaseBuild ? 'w-80' : 'w-64'"
         >
           <!-- Header with refresh button -->
@@ -710,7 +702,7 @@ const consolePollingEnabled = computed(() =>
 )
 
 const dropdownOpen = ref(false)
-const dropdownRef = ref<HTMLElement | null>(null)
+const badgeRef = ref<HTMLElement | null>(null)
 
 // Use store's cached version state
 const loading = computed(() => appStore.versionLoading)
@@ -726,11 +718,14 @@ const localUpToDate = computed(() =>
 const localLatestDisplay = computed(() =>
   formatVersion(appStore.versionCheckFailed && !releaseInfo.value ? undefined : latestVersion.value)
 )
-const hasVersionNotice = computed(() => hasUpdate.value || upstream.value?.status === 'behind')
-const badgeTitle = computed(() => {
-  if (hasUpdate.value) return t('version.updateAvailable')
-  if (upstream.value?.status === 'behind') return t('version.upstreamBehind')
-  return localUpToDate.value ? t('version.upToDate') : t('version.localTitle')
+const badgeNotice = computed(() => {
+  const info = upstream.value
+  if (info?.status === 'behind') {
+    return typeof info.release_gap === 'number'
+      ? t('version.upstreamBadgeGap', { count: info.release_gap })
+      : t('version.upstreamBadgeUpdate')
+  }
+  return hasUpdate.value ? t('version.localBadgeUpdate') : ''
 })
 
 function formatVersion(version?: string): string {
@@ -753,6 +748,12 @@ const upstreamStatusMessage = computed(() => {
       return t('version.upstreamUnavailable')
   }
 })
+
+const badgeTitle = computed(() => [
+  upstream.value ? upstreamStatusMessage.value : t('version.upstreamTitle'),
+  upstream.value?.stale ? t('version.upstreamStale') : '',
+  hasUpdate.value ? t('version.localBadgeUpdate') : ''
+].filter(Boolean).join(' '))
 
 const upstreamReleaseUrl = computed(() => {
   const value = upstream.value?.html_url
@@ -997,9 +998,7 @@ async function checkServiceAndReload() {
 }
 
 function handleClickOutside(event: MouseEvent) {
-  const target = event.target as Node
-  const button = (event.target as Element).closest('button')
-  if (dropdownRef.value && !dropdownRef.value.contains(target) && !button?.contains(target)) {
+  if (dropdownOpen.value && !badgeRef.value?.contains(event.target as Node)) {
     closeDropdown()
   }
 }

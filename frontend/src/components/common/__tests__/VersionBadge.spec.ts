@@ -72,7 +72,7 @@ describe('VersionBadge', () => {
       baseline_version: 'v0.2.21',
       latest_version: 'v0.2.26',
       status: 'behind',
-      release_gap: 4,
+      release_gap: 5,
       html_url: 'https://github.com/Wei-Shaw/sub2api/releases/tag/v0.2.26'
     }
   })
@@ -86,12 +86,17 @@ describe('VersionBadge', () => {
 
   it('shows both version lines and the tracked release count without offering a local update solely for upstream drift', async () => {
     const wrapper = mountBadge()
-    await wrapper.get('button[aria-expanded]').trigger('click')
+    const badge = wrapper.get('button[aria-expanded]')
+    expect(badge.attributes('aria-expanded')).toBe('false')
+    expect(badge.text()).toContain('Sub2API')
+    expect(badge.text()).toContain('v0.2.26')
+    expect(badge.text()).toContain('version.upstreamBadgeGap 5')
+    await badge.trigger('click')
     expect(wrapper.text()).toContain('version.localLatest v0.1.145')
     const comparison = wrapper.get('section[aria-label="version.upstreamTitle"]')
     expect(comparison.text()).toContain('v0.2.21')
     expect(comparison.text()).toContain('v0.2.26')
-    expect(comparison.text()).toContain('version.upstreamReleaseGap 4')
+    expect(comparison.text()).toContain('version.upstreamReleaseGap 5')
     expect(comparison.get('a').attributes('href')).toContain('/Wei-Shaw/sub2api/releases/')
     expect(wrapper.text()).not.toContain('version.updateNow')
     expect(performUpdate).not.toHaveBeenCalled()
@@ -100,7 +105,9 @@ describe('VersionBadge', () => {
   it('uses a status message when upstream has no verified count and keeps update and rollback on Zhijing', async () => {
     app.upstreamVersion = { ...app.upstreamVersion!, release_gap: undefined, stale: true }
     const wrapper = mountBadge()
-    await wrapper.get('button[aria-expanded]').trigger('click')
+    const badge = wrapper.get('button[aria-expanded]')
+    expect(badge.text()).toContain('version.upstreamBadgeUpdate')
+    await badge.trigger('click')
     expect(wrapper.text()).toContain('version.upstreamBehind')
     expect(wrapper.text()).toContain('version.upstreamStale')
     expect(wrapper.text()).not.toContain('version.upstreamReleaseGap')
@@ -120,9 +127,17 @@ describe('VersionBadge', () => {
 
   it('polls only while the authenticated admin console is active and stops after unmount', async () => {
     const wrapper = mountBadge()
+    const badge = wrapper.get('button[aria-expanded]')
     expect(fetchVersion.mock.calls).toEqual([[false]])
+    fetchVersion.mockImplementationOnce(async () => {
+      app.upstreamVersion = { ...app.upstreamVersion!, latest_version: 'v0.2.27', release_gap: 6 }
+    })
     vi.advanceTimersByTime(VERSION_REFRESH_INTERVAL_MS)
+    await wrapper.vm.$nextTick()
     expect(fetchVersion).toHaveBeenCalledTimes(2)
+    expect(badge.attributes('aria-expanded')).toBe('false')
+    expect(badge.text()).toContain('v0.2.27')
+    expect(badge.text()).toContain('version.upstreamBadgeGap 6')
 
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
     vi.advanceTimersByTime(VERSION_REFRESH_INTERVAL_MS)

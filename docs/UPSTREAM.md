@@ -131,7 +131,7 @@ tools/upstream-diff.sh --upstream ~/.capy/work/upstream-sub2api --baseline v0.2.
 
 下一轮比对优先看 Antigravity 的小数配额利用率（`2e8b1ad7`）和上游账号额度耗尽后的调度（`c2f3bcfe`）。协议映射应先与 RelayKit 和本地流式回归测试对照。保留智境的更新包校验、计费与已发布 SQL 的历史校验。
 
-控制台的「Sub2API 上游」比较使用本节记录的 `v0.2.21` 基线。仅当 GitHub 的发布列表足以核实完整区间时才显示稳定发布数量。零散回灌不改变基线，也不意味着智境已经包含该稳定版的全部改动。以后整体更新基线时，同步更新 `backend/internal/service/update_upstream.go` 中的 `upstreamBaselineVersion`。在线检查与现有智境更新检查共用 GitHub API 连接及 `update.proxy_url`，有出网限制的部署需允许 `api.github.com`。
+管理员工作台右上角的徽标自动显示 Sub2API 最新稳定版，发现比 `v0.2.21` 基线更新的发布时会提示。仅当 GitHub 的发布列表足以核实完整区间时才显示稳定发布数量。发布标签 `v0.2.26` 与上游版本号一致，已同步的代码范围以本节记录的基线和回灌项为准。以后整体更新基线时，同步更新 `backend/internal/service/update_upstream.go` 中的 `upstreamBaselineVersion`。在线检查与现有智境更新检查共用 GitHub API 连接及 `update.proxy_url`，有出网限制的部署需允许 `api.github.com`。
 
 ## 六、差异清单工具
 
