@@ -128,6 +128,10 @@ func respondWithTokenPair(c *gin.Context, authService *service.AuthService, user
 		response.ErrorFrom(c, err)
 		return
 	}
+	respondWithIssuedTokenPair(c, user, tokenPair)
+}
+
+func respondWithIssuedTokenPair(c *gin.Context, user *service.User, tokenPair *service.TokenPair) {
 	response.Success(c, AuthResponse{
 		AccessToken:  tokenPair.AccessToken,
 		RefreshToken: tokenPair.RefreshToken,
@@ -253,7 +257,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	}
 
 	// Check if TOTP 2FA is enabled for this user
-	if h.totpService != nil && h.settingSvc.IsTotpEnabled(c.Request.Context()) && user.TotpEnabled {
+	if h.totpService != nil && user.TotpEnabled && (h.settingSvc.IsTotpEnabled(c.Request.Context()) || h.settingSvc.TotpRetirementEnabled()) {
 		// Create a temporary login session for 2FA
 		tempToken, err := h.totpService.CreateLoginSession(c.Request.Context(), user.ID, user.Email)
 		if err != nil {

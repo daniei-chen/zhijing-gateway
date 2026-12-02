@@ -123,6 +123,16 @@ tools/upstream-diff.sh --upstream ~/.capy/work/upstream-sub2api --baseline v0.2.
 |---|---|---|---|
 | （空） | | | 目前没有长期本地补丁；六条安全改动的回灌判定记在各自的 issue 上 |
 
+本次对照 Sub2API `v0.2.26`。上游 [`289791ab`](https://github.com/Wei-Shaw/sub2api/commit/289791ab2b9022846a316facf990a5bf48228898) 的 Anthropic 原生流用量修复已回灌，普通转发和 API Key 透传均保留 `message_start` 中已收到的输出用量，后续累计值照常更新。本地缓存用量和计费规则继续生效。
+
+上游 [`418bcedb`](https://github.com/Wei-Shaw/sub2api/commit/418bcedbbd1538b504c35011f627a628758e987b) 修复第三方首登表单与后端的验证码要求不一致。用户现在始终可取得并提交该流程强制要求的邮件验证码，普通注册页沿用全局设置。
+
+验证码 App 逐账户迁移到通行密钥是本地行为。Sub2API `v0.2.26` 仍提供 TOTP 注册与验证接口（`backend/internal/server/routes/user.go`），因此这是应保留的本地差异。同步认证相关代码时，验证已迁移账户的登录策略、迁移前账户的兼容路径，以及管理员敏感操作的会话绑定。部署步骤见 `deploy/PASSKEY_MIGRATION.md`。
+
+下一轮比对优先看 Antigravity 的小数配额利用率（`2e8b1ad7`）和上游账号额度耗尽后的调度（`c2f3bcfe`）。协议映射应先与 RelayKit 和本地流式回归测试对照。保留智境的更新包校验、计费与已发布 SQL 的历史校验。
+
+管理员工作台右上角的徽标自动显示 Sub2API 最新稳定版，发现比 `v0.2.21` 基线更新的发布时会提示。仅当 GitHub 的发布列表足以核实完整区间时才显示稳定发布数量。发布标签 `v0.2.26` 与上游版本号一致，已同步的代码范围以本节记录的基线和回灌项为准。以后整体更新基线时，同步更新 `backend/internal/service/update_upstream.go` 中的 `upstreamBaselineVersion`。在线检查与现有智境更新检查共用 GitHub API 连接及 `update.proxy_url`，有出网限制的部署需允许 `api.github.com`。
+
 ## 六、差异清单工具
 
 ```sh

@@ -249,6 +249,7 @@ export default {
     errors: {
       USER_NOT_ACTIVE: 'Account has been disabled.',
       EMAIL_BLOCKED: 'This email address is not allowed. Please use a different one.',
+      PASSKEY_LOGIN_REQUIRED: 'This account has switched to passkeys. Use “Sign in with a passkey” to continue.',
     },
     registrationFailed: 'Registration failed. Please try again.',
     emailDomainRegistrationLimit:
@@ -452,9 +453,15 @@ export default {
   stepUp: {
     title: 'Two-Factor Verification Required',
     hint: 'Enter the 6-digit code from your authenticator app to continue this sensitive operation.',
+    passkeyHint: 'Verify with your passkey to continue this sensitive operation.',
+    verifyWithPasskey: 'Verify with Passkey',
+    passkeyUnsupported: 'This browser cannot verify passkeys. Open your account in a browser that supports passkeys.',
     verifyFailed: 'Verification failed, please try again',
     notEnabled: 'This operation requires two-factor authentication. Please enable TOTP in your profile first.',
-    adminApiKeyForbidden: 'Admin API keys cannot perform this operation. Use a two-factor verified admin session.'
+    passkeyNotEnrolled: 'Add a passkey in your profile before performing this operation.',
+    signInAgain: 'Sign out and sign in again to verify this session.',
+    adminApiKeyForbidden: 'Admin API keys cannot perform this operation. Use a two-factor verified admin session.',
+    machineCredentialForbidden: 'Sign in with an administrator account in your browser to perform this operation.'
   },
 
   // Dashboard

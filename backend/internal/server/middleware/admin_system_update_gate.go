@@ -32,7 +32,7 @@ type AdminSystemUpdatePolicy struct {
 //  1. policy.Enabled 为 false 时一律拒绝；
 //  2. 来源只按 TCP 对端判定（见 ip.ResolvePeerClientIP），对端必须命中
 //     policy.AllowCIDRs；
-//  3. 即使前两步都通过，仍强制要求当前会话完成过 TOTP step-up。
+//  3. 即使前两步都通过，仍强制要求当前会话完成身份复核。
 //
 // 与 StepUpAuthMiddleware 的关键区别：本门不读取 settings.step_up_enabled，
 // 全局 step-up 开关被误关也照样拦（调用 enforceStepUpWithReason 时 settings 传

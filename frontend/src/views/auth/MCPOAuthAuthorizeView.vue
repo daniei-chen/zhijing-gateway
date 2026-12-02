@@ -74,7 +74,7 @@ import { useI18n } from 'vue-i18n'
 import { mcpAPI, type MCPAccessScope, type MCPAuthorization, type MCPConsent } from '@/api/mcp'
 import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
 import { Icon } from '@/components/icons'
-import { isStepUpBlocked, isStepUpCancelled, stepUpBlockReason, useStepUp } from '@/composables/useStepUp'
+import { isStepUpBlocked, isStepUpCancelled, stepUpFailureKey, useStepUp } from '@/composables/useStepUp'
 import { useAuthStore } from '@/stores/auth'
 
 const { t } = useI18n()
@@ -187,7 +187,7 @@ async function decide(approved: boolean): Promise<void> {
     if (current !== generation) return
     if (!isStepUpCancelled(error)) {
       submitError.value = isStepUpBlocked(error)
-        ? stepUpBlockReason(error) === 'STEP_UP_ADMIN_API_KEY_FORBIDDEN' ? t('stepUp.adminApiKeyForbidden') : t('stepUp.notEnabled')
+        ? t(stepUpFailureKey(error) ?? 'stepUp.verifyFailed')
         : errorMessage(error, t('mcp.consentSubmitFailed'))
     }
     submitting.value = false

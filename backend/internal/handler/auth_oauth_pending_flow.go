@@ -1651,12 +1651,16 @@ func (h *AuthHandler) bindPendingOAuthLogin(c *gin.Context, provider string) {
 		return
 	}
 
+	if user.PasskeyRequired {
+		response.ErrorFrom(c, service.ErrPasskeyLoginRequired)
+		return
+	}
 	decision, err := h.ensurePendingOAuthAdoptionDecision(c, session.ID, req.adoptionDecision())
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
-	if h.totpService != nil && h.settingSvc.IsTotpEnabled(c.Request.Context()) && user.TotpEnabled {
+	if h.totpService != nil && user.TotpEnabled && (h.settingSvc.IsTotpEnabled(c.Request.Context()) || h.settingSvc.TotpRetirementEnabled()) {
 		tempToken, err := h.totpService.CreatePendingOAuthBindLoginSession(
 			c.Request.Context(),
 			user.ID,
@@ -2011,6 +2015,11 @@ func (h *AuthHandler) ExchangePendingOAuthCompletion(c *gin.Context) {
 	// 其余状态一律只返回 payload，不绑定、不消费 session。
 	if !canIssueTokenPair && !strings.EqualFold(strings.TrimSpace(session.Intent), oauthIntentBindCurrentUser) {
 		response.Success(c, payload)
+		return
+	}
+	if canIssueTokenPair && loginUser.PasskeyRequired {
+		clearCookies()
+		response.ErrorFrom(c, service.ErrPasskeyLoginRequired)
 		return
 	}
 	if !adoptionDecision.hasDecision() {

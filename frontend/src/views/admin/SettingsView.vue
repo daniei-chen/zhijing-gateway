@@ -1584,6 +1584,7 @@
 
               <!-- TOTP 2FA -->
               <div
+                v-if="!totpRetirementEnabled"
                 class="flex items-center justify-between border-t border-gray-100 pt-4 dark:border-dark-700"
               >
                 <div>
@@ -1618,13 +1619,14 @@
                       t("admin.settings.security.passkey")
                     }}</label>
                     <p class="text-sm text-gray-500 dark:text-gray-400">
-                      {{ t("admin.settings.security.passkeyHint") }}
+                      {{ t(totpRetirementEnabled ? "admin.settings.security.passkeyRetirementHint" : "admin.settings.security.passkeyHint") }}
                     </p>
                   </div>
                   <Toggle
-                    v-model="form.passkey_enabled"
+                    :model-value="totpRetirementEnabled || form.passkey_enabled"
                     data-testid="passkey-toggle"
-                    :disabled="!form.passkey_configured"
+                    :disabled="!form.passkey_configured || totpRetirementEnabled"
+                    @update:model-value="form.passkey_enabled = $event"
                   />
                 </div>
                 <div
@@ -1675,7 +1677,7 @@
                     t("admin.settings.security.stepUp")
                   }}</label>
                   <p class="text-sm text-gray-500 dark:text-gray-400">
-                    {{ t("admin.settings.security.stepUpHint") }}
+                    {{ t(totpRetirementEnabled ? "admin.settings.security.stepUpPasskeyHint" : "admin.settings.security.stepUpHint") }}
                   </p>
                 </div>
                 <Toggle v-model="form.step_up_enabled" />
@@ -9010,7 +9012,7 @@ import {
   useStepUp,
   isStepUpCancelled,
   isStepUpBlocked,
-  stepUpBlockReason,
+  stepUpFailureKey,
 } from "@/composables/useStepUp";
 import AdminAccessKeysSettings from "@/components/admin/settings/AdminAccessKeysSettings.vue";
 import TotpStepUpDialog from "@/components/auth/TotpStepUpDialog.vue";
@@ -9035,6 +9037,9 @@ import {
 
 const { t, locale } = useI18n();
 const appStore = useAppStore();
+const totpRetirementEnabled = computed(
+  () => appStore.cachedPublicSettings?.totp_retirement_enabled === true,
+);
 // 关闭 step-up 开关是敏感操作：后端返回 STEP_UP_REQUIRED 时弹 TOTP 码重试
 const settingsStepUp = useStepUp();
 const adminSettingsStore = useAdminSettingsStore();
@@ -11454,7 +11459,7 @@ async function saveSettings() {
       invitation_code_enabled: form.invitation_code_enabled,
       password_reset_enabled: form.password_reset_enabled,
       totp_enabled: form.totp_enabled,
-      passkey_enabled: form.passkey_enabled,
+      passkey_enabled: totpRetirementEnabled.value || form.passkey_enabled,
       session_binding_enabled: form.session_binding_enabled,
       step_up_enabled: form.step_up_enabled,
       // 清空数字框时 v-model.number 会得到空串，后端 int 字段解析空串会 400 拒绝整次保存；
@@ -11901,9 +11906,7 @@ async function saveSettings() {
     }
     if (isStepUpBlocked(error)) {
       appStore.showError(
-        stepUpBlockReason(error) === "STEP_UP_ADMIN_API_KEY_FORBIDDEN"
-          ? t("stepUp.adminApiKeyForbidden")
-          : t("stepUp.notEnabled"),
+        t(stepUpFailureKey(error) ?? "stepUp.verifyFailed"),
       );
       return;
     }
@@ -11912,6 +11915,12 @@ async function saveSettings() {
       (error as { reason?: string })?.reason === "STEP_UP_ENABLE_REQUIRES_TOTP"
     ) {
       appStore.showError(t("admin.settings.security.stepUpEnableRequiresTotp"));
+      return;
+    }
+    if (
+      (error as { reason?: string })?.reason === "STEP_UP_ENABLE_REQUIRES_PASSKEY"
+    ) {
+      appStore.showError(t("admin.settings.security.stepUpEnableRequiresPasskey"));
       return;
     }
     appStore.showError(

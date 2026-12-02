@@ -16,6 +16,13 @@ interface CeremonyOptionsResponse {
   }
 }
 
+export type PasskeyAssertionPurpose = 'step-up' | 'audit-clear' | 'totp-migration'
+
+export interface PasskeyAssertion {
+  session_token: string
+  credential: Record<string, unknown>
+}
+
 function requirePasskeySupport(): void {
   if (!window.PublicKeyCredential || !navigator.credentials) {
     throw new Error('Passkeys are not supported by this browser')
@@ -109,33 +116,59 @@ async function login(proof?: ActionCaptchaRequestProof): Promise<AuthResponse> {
   const { data: begin } = proof
     ? await apiClient.post<CeremonyOptionsResponse>('/auth/passkey/login/begin', proof)
     : await apiClient.post<CeremonyOptionsResponse>('/auth/passkey/login/begin')
+  const { data } = await apiClient.post<AuthResponse>('/auth/passkey/login/finish', await getAssertion(begin))
+  return data
+}
+
+async function getAssertion(begin: CeremonyOptionsResponse): Promise<PasskeyAssertion> {
   const credential = await navigator.credentials.get({
     publicKey: requestOptionsFromJSON(begin.options.publicKey)
   })
   if (!(credential instanceof PublicKeyCredential)) {
-    throw new Error('Passkey sign-in was cancelled')
+    throw new DOMException('Passkey verification was cancelled', 'NotAllowedError')
   }
-  const { data } = await apiClient.post<AuthResponse>('/auth/passkey/login/finish', {
+  return {
     session_token: begin.session_token,
     credential: serializeAssertionCredential(credential)
-  })
+  }
+}
+
+async function assertion(purpose: PasskeyAssertionPurpose): Promise<PasskeyAssertion> {
+  requirePasskeySupport()
+  const { data: begin } = await apiClient.post<CeremonyOptionsResponse>(
+    '/user/passkeys/assertion/begin', { purpose }
+  )
+  return getAssertion(begin)
+}
+
+async function stepUp(): Promise<{ verified: boolean; expires_in: number }> {
+  const proof = await assertion('step-up')
+  const { data } = await apiClient.post<{ verified: boolean; expires_in: number }>(
+    '/user/passkeys/step-up/finish', proof
+  )
   return data
 }
 
-async function register(name: string, password: string): Promise<PasskeyCredentialSummary> {
+async function migrateTotp(totpCode: string): Promise<void> {
+  const proof = await assertion('totp-migration')
+  await apiClient.post('/user/passkeys/migration/finish', { ...proof, totp_code: totpCode })
+}
+
+async function registerCredential(
+  path: string, name: string, verification: Record<string, unknown>
+): Promise<PasskeyCredentialSummary> {
   requirePasskeySupport()
   const { data: begin } = await apiClient.post<CeremonyOptionsResponse>(
-    '/user/passkeys/register/begin',
-    { password }
+    `${path}/begin`, verification
   )
   const credential = await navigator.credentials.create({
     publicKey: creationOptionsFromJSON(begin.options.publicKey)
   })
   if (!(credential instanceof PublicKeyCredential)) {
-    throw new Error('Passkey creation was cancelled')
+    throw new DOMException('Passkey creation was cancelled', 'NotAllowedError')
   }
   const { data } = await apiClient.post<PasskeyCredentialSummary>(
-    '/user/passkeys/register/finish',
+    `${path}/finish`,
     {
       session_token: begin.session_token,
       name,
@@ -143,6 +176,14 @@ async function register(name: string, password: string): Promise<PasskeyCredenti
     }
   )
   return data
+}
+
+function register(name: string, password: string): Promise<PasskeyCredentialSummary> {
+  return registerCredential('/user/passkeys/register', name, { password })
+}
+
+function registerForMigration(name: string, totpCode: string): Promise<PasskeyCredentialSummary> {
+  return registerCredential('/user/passkeys/migration/register', name, { totp_code: totpCode })
 }
 
 async function list(): Promise<PasskeyCredentialSummary[]> {
@@ -162,6 +203,10 @@ export const passkeyAPI = {
   isSupported: () => Boolean(window.PublicKeyCredential && navigator.credentials),
   login,
   register,
+  registerForMigration,
+  assertion,
+  stepUp,
+  migrateTotp,
   list,
   rename,
   remove

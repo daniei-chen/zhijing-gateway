@@ -43,8 +43,8 @@
         :user-email="user.email"
       />
 
-      <ProfileTotpCard />
-      <ProfilePasskeyCard :enabled="passkeyEnabled" />
+      <ProfileTotpCard v-if="!totpRetirementEnabled" />
+      <ProfilePasskeyCard :enabled="passkeyEnabled" :retire-totp="totpRetirementEnabled" />
     </div>
   </AppLayout>
 </template>
@@ -79,6 +79,9 @@ const wechatOAuthMPEnabled = ref<boolean | undefined>(undefined)
 const oidcOAuthEnabled = ref(false)
 const oidcOAuthProviderName = ref('OIDC')
 const passkeyEnabled = ref(false)
+const totpRetirementEnabled = computed(
+  () => appStore.cachedPublicSettings?.totp_retirement_enabled === true
+)
 
 onMounted(async () => {
   const profileRefresh = authStore.refreshUser().catch((error) => {

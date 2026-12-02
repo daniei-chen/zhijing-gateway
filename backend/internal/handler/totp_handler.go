@@ -22,9 +22,11 @@ func NewTotpHandler(totpService *service.TotpService) *TotpHandler {
 
 // TotpStatusResponse represents the TOTP status response
 type TotpStatusResponse struct {
-	Enabled        bool   `json:"enabled"`
-	EnabledAt      *int64 `json:"enabled_at,omitempty"` // Unix timestamp
-	FeatureEnabled bool   `json:"feature_enabled"`
+	Enabled           bool   `json:"enabled"`
+	EnabledAt         *int64 `json:"enabled_at,omitempty"` // Unix timestamp
+	FeatureEnabled    bool   `json:"feature_enabled"`
+	MigrationRequired bool   `json:"migration_required"`
+	PasskeyRequired   bool   `json:"passkey_required"`
 }
 
 // GetStatus returns the TOTP status for the current user
@@ -43,8 +45,10 @@ func (h *TotpHandler) GetStatus(c *gin.Context) {
 	}
 
 	resp := TotpStatusResponse{
-		Enabled:        status.Enabled,
-		FeatureEnabled: status.FeatureEnabled,
+		Enabled:           status.Enabled,
+		FeatureEnabled:    status.FeatureEnabled,
+		MigrationRequired: status.MigrationRequired,
+		PasskeyRequired:   status.PasskeyRequired,
 	}
 
 	if status.EnabledAt != nil {

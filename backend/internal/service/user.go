@@ -27,7 +27,7 @@ type User struct {
 	// ones listed in AllowedGroups. False keeps the default, where every public
 	// group is bindable.
 	RestrictPublicGroups bool
-	TokenVersion         int64 // Incremented on password change to invalidate existing tokens
+	TokenVersion         int64 // Persisted generation used to invalidate tokens after changes to authentication factors
 	// TokenVersionResolved indicates TokenVersion already contains the fingerprint-derived
 	// value expected in JWT claims and refresh-token state.
 	TokenVersionResolved bool
@@ -47,6 +47,7 @@ type User struct {
 	TotpSecretEncrypted *string    // AES-256-GCM 加密的 TOTP 密钥
 	TotpEnabled         bool       // 是否启用 TOTP
 	TotpEnabledAt       *time.Time // TOTP 启用时间
+	PasskeyRequired     bool       // 已将 TOTP 替换为通行密钥，后续登录必须验证通行密钥
 
 	// 余额不足通知
 	BalanceNotifyEnabled       bool

@@ -1,37 +1,31 @@
 <template>
-  <div class="relative">
+  <div ref="badgeRef" class="relative shrink-0">
     <!-- Admin: Full version badge with dropdown -->
     <template v-if="isAdmin">
       <button
+        type="button"
         @click="toggleDropdown"
-        class="flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs transition-colors"
+        class="flex min-h-9 flex-col items-start justify-center whitespace-nowrap rounded-lg px-1.5 py-1 text-xs leading-tight transition-colors sm:px-2"
         :class="[
-          hasUpdate
-            ? 'bg-amber-100 text-amber-700 hover:bg-amber-200 dark:bg-amber-900/30 dark:text-amber-400 dark:hover:bg-amber-900/50'
+          badgeNotice
+            ? 'bg-amber-100 text-amber-800 hover:bg-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:hover:bg-amber-900/50'
             : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-dark-800 dark:text-dark-400 dark:hover:bg-dark-700'
         ]"
-        :title="hasUpdate ? t('version.updateAvailable') : t('version.upToDate')"
+        :aria-expanded="dropdownOpen"
+        :title="badgeTitle"
       >
-        <span v-if="currentVersion" class="font-medium">v{{ currentVersion }}</span>
-        <span
-          v-else
-          class="h-3 w-12 animate-pulse rounded bg-gray-200 font-medium dark:bg-dark-600"
-        ></span>
-        <!-- Update indicator -->
-        <span v-if="hasUpdate" class="relative flex h-2 w-2">
-          <span
-            class="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75"
-          ></span>
-          <span class="relative inline-flex h-2 w-2 rounded-full bg-amber-500"></span>
+        <span class="flex items-center gap-1 font-semibold">
+          <span :class="{ 'sr-only sm:not-sr-only': upstream?.latest_version }">Sub2API</span>
+          <span v-if="upstream?.latest_version">{{ formatVersion(upstream.latest_version) }}</span>
         </span>
+        <span v-if="badgeNotice" class="text-[11px]">{{ badgeNotice }}</span>
       </button>
 
       <!-- Dropdown -->
       <transition name="dropdown">
         <div
           v-if="dropdownOpen"
-          ref="dropdownRef"
-          class="absolute left-0 z-50 mt-2 overflow-hidden whitespace-normal rounded-xl border border-gray-200 bg-white shadow-lg transition-all duration-200 dark:border-dark-700 dark:bg-dark-800"
+          class="absolute right-0 z-50 mt-2 max-h-[calc(100dvh-7rem)] max-w-[calc(100vw-1rem)] overflow-y-auto whitespace-normal rounded-xl border border-gray-200 bg-white shadow-lg transition-all duration-200 dark:border-dark-700 dark:bg-dark-800"
           :class="rollbackPanelOpen && isReleaseBuild ? 'w-80' : 'w-64'"
         >
           <!-- Header with refresh button -->
@@ -39,7 +33,7 @@
             class="flex items-center justify-between border-b border-gray-100 px-4 py-3 dark:border-dark-700"
           >
             <span class="text-sm font-medium text-gray-700 dark:text-dark-300">{{
-              t('version.currentVersion')
+              t('version.localTitle')
             }}</span>
             <button
               @click="refreshVersion(true)"
@@ -58,7 +52,7 @@
 
           <div class="p-4">
             <!-- Loading state -->
-            <div v-if="loading" class="flex items-center justify-center py-6">
+            <div v-if="loading && !appStore.versionLoaded" class="flex items-center justify-center py-6">
               <svg class="h-6 w-6 animate-spin text-primary-500" fill="none" viewBox="0 0 24 24">
                 <circle
                   class="opacity-25"
@@ -84,12 +78,12 @@
                   <span
                     v-if="currentVersion"
                     class="text-2xl font-bold text-gray-900 dark:text-white"
-                    >v{{ currentVersion }}</span
+                    >{{ formatVersion(currentVersion) }}</span
                   >
                   <span v-else class="text-2xl font-bold text-gray-400 dark:text-dark-500">--</span>
                   <!-- Show check mark when up to date -->
                   <span
-                    v-if="!hasUpdate"
+                    v-if="localUpToDate"
                     class="flex h-5 w-5 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/30"
                   >
                     <svg
@@ -106,13 +100,48 @@
                   </span>
                 </div>
                 <p class="mt-1 text-xs text-gray-500 dark:text-dark-400">
-                  {{
-                    hasUpdate
-                      ? t('version.latestVersion') + ': v' + latestVersion
-                      : t('version.upToDate')
-                  }}
+                  {{ t('version.localCurrent') }}
+                </p>
+                <p class="mt-2 text-xs text-gray-600 dark:text-dark-300">
+                  {{ t('version.localLatest', { version: localLatestDisplay }) }}
+                </p>
+                <p v-if="appStore.versionCheckFailed" class="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                  {{ t('version.localCheckUnavailable') }}
+                </p>
+                <p v-else-if="localUpToDate" class="mt-1 text-xs text-gray-500 dark:text-dark-400">
+                  {{ t('version.upToDate') }}
                 </p>
               </div>
+
+              <section
+                v-if="upstream"
+                class="mb-4 space-y-2 rounded-lg border border-gray-200 p-3 text-xs dark:border-dark-700"
+                :aria-label="t('version.upstreamTitle')"
+              >
+                <h3 class="font-semibold text-gray-900 dark:text-white">{{ t('version.upstreamTitle') }}</h3>
+                <dl class="space-y-1 text-gray-600 dark:text-dark-300">
+                  <div class="flex justify-between gap-2">
+                    <dt>{{ t('version.upstreamBaseline') }}</dt>
+                    <dd class="shrink-0 font-medium">{{ formatVersion(upstream.baseline_version) }}</dd>
+                  </div>
+                  <div class="flex justify-between gap-2">
+                    <dt>{{ t('version.upstreamLatest') }}</dt>
+                    <dd class="shrink-0 font-medium">{{ formatVersion(upstream.latest_version) }}</dd>
+                  </div>
+                </dl>
+                <p :class="upstream.status === 'behind' ? 'font-medium text-amber-700 dark:text-amber-400' : 'text-gray-600 dark:text-dark-300'">
+                  {{ upstreamStatusMessage }}
+                </p>
+                <p v-if="upstream.stale" class="text-amber-700 dark:text-amber-400">{{ t('version.upstreamStale') }}</p>
+                <a
+                  v-if="upstreamReleaseUrl"
+                  :href="upstreamReleaseUrl"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="inline-block font-medium text-primary-600 hover:underline dark:text-primary-400"
+                >{{ t('version.upstreamViewRelease') }}</a>
+                <p class="text-gray-500 dark:text-dark-400">{{ t('version.upstreamHint') }}</p>
+              </section>
 
               <!-- Priority 1: Update error (must check before hasUpdate) -->
               <div v-if="updateError" class="space-y-2">
@@ -632,15 +661,17 @@
 
     <!-- Non-admin: Simple static version text -->
     <span v-else-if="version" class="text-xs text-gray-500 dark:text-dark-400">
-      v{{ version }}
+      {{ formatVersion(version) }}
     </span>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import { useAuthStore, useAppStore } from '@/stores'
+import { VERSION_REFRESH_INTERVAL_MS } from '@/stores/app'
 import {
   performUpdate,
   restartService,
@@ -652,8 +683,8 @@ import { useClipboard } from '@/composables/useClipboard'
 import Icon from '@/components/icons/Icon.vue'
 
 const GITHUB_REPO = 'daniei-chen/zhijing-gateway'
-// Docker Hub image published by CI (tags carry no "v" prefix, e.g. weishaw/sub2api:0.1.146)
-const DOCKER_IMAGE = 'weishaw/sub2api'
+// Match the image in deploy/docker-compose.yml. Release tags omit the "v" prefix.
+const DOCKER_IMAGE = 'ghcr.io/daniei-chen/zhijing-gateway'
 
 const { t } = useI18n()
 
@@ -663,11 +694,15 @@ const props = defineProps<{
 
 const authStore = useAuthStore()
 const appStore = useAppStore()
+const route = useRoute()
 
 const isAdmin = computed(() => authStore.isAdmin)
+const consolePollingEnabled = computed(() =>
+  isAdmin.value && authStore.isAuthenticated && /^\/admin(?:\/|$)/.test(route.path)
+)
 
 const dropdownOpen = ref(false)
-const dropdownRef = ref<HTMLElement | null>(null)
+const badgeRef = ref<HTMLElement | null>(null)
 
 // Use store's cached version state
 const loading = computed(() => appStore.versionLoading)
@@ -676,6 +711,64 @@ const latestVersion = computed(() => appStore.latestVersion)
 const hasUpdate = computed(() => appStore.hasUpdate)
 const releaseInfo = computed(() => appStore.releaseInfo)
 const buildType = computed(() => appStore.buildType)
+const upstream = computed(() => appStore.upstreamVersion)
+const localUpToDate = computed(() =>
+  appStore.versionLoaded && Boolean(latestVersion.value) && !hasUpdate.value && !appStore.versionCheckFailed
+)
+const localLatestDisplay = computed(() =>
+  formatVersion(appStore.versionCheckFailed && !releaseInfo.value ? undefined : latestVersion.value)
+)
+const badgeNotice = computed(() => {
+  const info = upstream.value
+  if (info?.status === 'behind') {
+    return typeof info.release_gap === 'number'
+      ? t('version.upstreamBadgeGap', { count: info.release_gap })
+      : t('version.upstreamBadgeUpdate')
+  }
+  return hasUpdate.value ? t('version.localBadgeUpdate') : ''
+})
+
+function formatVersion(version?: string): string {
+  if (!version) return '—'
+  return version.startsWith('v') ? version : `v${version}`
+}
+
+const upstreamStatusMessage = computed(() => {
+  const info = upstream.value
+  switch (info?.status) {
+    case 'behind':
+      return typeof info.release_gap === 'number'
+        ? t('version.upstreamReleaseGap', { count: info.release_gap })
+        : t('version.upstreamBehind')
+    case 'aligned':
+      return t('version.upstreamAligned')
+    case 'baseline_ahead':
+      return t('version.upstreamBaselineAhead')
+    default:
+      return t('version.upstreamUnavailable')
+  }
+})
+
+const badgeTitle = computed(() => [
+  upstream.value ? upstreamStatusMessage.value : t('version.upstreamTitle'),
+  upstream.value?.stale ? t('version.upstreamStale') : '',
+  hasUpdate.value ? t('version.localBadgeUpdate') : ''
+].filter(Boolean).join(' '))
+
+const upstreamReleaseUrl = computed(() => {
+  const value = upstream.value?.html_url
+  if (!value) return ''
+  try {
+    const url = new URL(value)
+    if (
+      url.origin === 'https://github.com' && !url.username && !url.password &&
+      /^\/Wei-Shaw\/sub2api\/releases(?:\/|$)/i.test(url.pathname)
+    ) return url.href
+  } catch {
+    // An invalid release URL is not shown.
+  }
+  return ''
+})
 
 // Update process states (local to this component)
 const updating = ref(false)
@@ -733,6 +826,9 @@ const isReleaseBuild = computed(() => buildType.value === 'release')
 
 function toggleDropdown() {
   dropdownOpen.value = !dropdownOpen.value
+  if (dropdownOpen.value && isAdmin.value && authStore.isAuthenticated && !needRestart.value) {
+    void appStore.fetchVersion(false)
+  }
 }
 
 function closeDropdown() {
@@ -740,7 +836,7 @@ function closeDropdown() {
 }
 
 async function refreshVersion(force = true) {
-  if (!isAdmin.value) return
+  if (!isAdmin.value || !authStore.isAuthenticated) return
 
   // Reset update states when refreshing
   updateError.value = ''
@@ -752,7 +848,7 @@ async function refreshVersion(force = true) {
 }
 
 async function handleUpdate() {
-  if (updating.value) return
+  if (!isAdmin.value || !authStore.isAuthenticated || updating.value) return
 
   updating.value = true
   updateError.value = ''
@@ -902,22 +998,45 @@ async function checkServiceAndReload() {
 }
 
 function handleClickOutside(event: MouseEvent) {
-  const target = event.target as Node
-  const button = (event.target as Element).closest('button')
-  if (dropdownRef.value && !dropdownRef.value.contains(target) && !button?.contains(target)) {
+  if (dropdownOpen.value && !badgeRef.value?.contains(event.target as Node)) {
     closeDropdown()
   }
 }
 
-onMounted(() => {
-  if (isAdmin.value) {
-    // Use cached version if available, otherwise fetch
-    appStore.fetchVersion(false)
+let versionTimer: ReturnType<typeof setInterval> | undefined
+
+function checkVisibleConsoleVersion() {
+  if (
+    consolePollingEnabled.value && document.visibilityState === 'visible' &&
+    !updating.value && !rollingBack.value && !restarting.value && !needRestart.value
+  ) {
+    void appStore.fetchVersion(false)
   }
+}
+
+function syncVersionPolling(active: boolean) {
+  clearInterval(versionTimer)
+  versionTimer = undefined
+  if (active) {
+    checkVisibleConsoleVersion()
+    versionTimer = setInterval(checkVisibleConsoleVersion, VERSION_REFRESH_INTERVAL_MS)
+  }
+}
+
+watch(consolePollingEnabled, syncVersionPolling)
+watch(isAdmin, (admin) => {
+  if (!admin) closeDropdown()
+})
+
+onMounted(() => {
+  syncVersionPolling(consolePollingEnabled.value)
+  document.addEventListener('visibilitychange', checkVisibleConsoleVersion)
   document.addEventListener('click', handleClickOutside)
 })
 
 onBeforeUnmount(() => {
+  syncVersionPolling(false)
+  document.removeEventListener('visibilitychange', checkVisibleConsoleVersion)
   document.removeEventListener('click', handleClickOutside)
 })
 </script>

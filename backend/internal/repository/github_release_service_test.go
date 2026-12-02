@@ -133,6 +133,27 @@ func TestGitHubReleaseClientDoesNotAuthorizeDownloads(t *testing.T) {
 	}
 }
 
+func TestGitHubReleaseClientPagesOfficialReleases(t *testing.T) {
+	client := newTestGitHubReleaseClient()
+	client.httpClient.Transport = githubReleaseRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		require.Equal(t, "api.github.com", req.URL.Host)
+		require.Equal(t, "/repos/Wei-Shaw/sub2api/releases", req.URL.Path)
+		require.Equal(t, "100", req.URL.Query().Get("per_page"))
+		require.Equal(t, "2", req.URL.Query().Get("page"))
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Link": {`<https://api.github.com/test?page=1>; rel="prev", <https://api.github.com/test?page=3>; rel="next"`}},
+			Body:       io.NopCloser(strings.NewReader(`[{"tag_name":"v0.2.25"}]`)),
+			Request:    req,
+		}, nil
+	})
+	releases, next, err := client.FetchReleasesPage(context.Background(), "Wei-Shaw/sub2api", 100, 2)
+	require.NoError(t, err)
+	require.True(t, next)
+	require.Len(t, releases, 1)
+	require.Equal(t, "v0.2.25", releases[0].TagName)
+}
+
 type githubReleaseRoundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f githubReleaseRoundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {

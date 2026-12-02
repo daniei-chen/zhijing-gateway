@@ -75,7 +75,7 @@ import { useI18n } from 'vue-i18n'; import { adminAPI } from '@/api/admin'
 import { useAppStore } from '@/stores/app'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
-import { useStepUp, isStepUpBlocked, isStepUpCancelled, stepUpBlockReason } from '@/composables/useStepUp'
+import { useStepUp, isStepUpBlocked, isStepUpCancelled, stepUpFailureKey } from '@/composables/useStepUp'
 import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
 
 const props = defineProps<{ show: boolean }>()
@@ -97,7 +97,7 @@ const submit = async () => {
     if (balance !== '') {
       payload.balance = Number(balance)
     }
-    // 创建管理员属敏感操作：后端返回 STEP_UP_REQUIRED 时弹 TOTP 验证并重试
+    // 创建管理员属敏感操作：后端返回 STEP_UP_REQUIRED 时弹出二次验证并重试
     await stepUp.run(() => adminAPI.users.create(payload))
     appStore.showSuccess(t('admin.users.userCreated'))
     emit('success'); emit('close')
@@ -106,9 +106,7 @@ const submit = async () => {
       // 用户主动取消二次验证：静默返回，表单保持打开。
     } else if (isStepUpBlocked(e)) {
       appStore.showError(
-        stepUpBlockReason(e) === 'STEP_UP_ADMIN_API_KEY_FORBIDDEN'
-          ? t('stepUp.adminApiKeyForbidden')
-          : t('stepUp.notEnabled')
+        t(stepUpFailureKey(e) ?? 'stepUp.verifyFailed')
       )
     } else {
       appStore.showError(e?.message || t('admin.users.failedToCreate'))

@@ -74,6 +74,11 @@ func RegisterUserRoutes(
 				passkeys.GET("", h.Passkey.List)
 				passkeys.POST("/register/begin", h.Passkey.BeginRegistration)
 				passkeys.POST("/register/finish", h.Passkey.FinishRegistration)
+				passkeys.POST("/assertion/begin", h.Passkey.BeginAssertion)
+				passkeys.POST("/step-up/finish", h.Passkey.FinishStepUp)
+				passkeys.POST("/migration/register/begin", h.Passkey.BeginMigrationRegistration)
+				passkeys.POST("/migration/register/finish", h.Passkey.FinishMigrationRegistration)
+				passkeys.POST("/migration/finish", h.Passkey.FinishMigration)
 				passkeys.PATCH("/:id", h.Passkey.Rename)
 				passkeys.DELETE("/:id", h.Passkey.Delete)
 			}

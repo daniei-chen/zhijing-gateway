@@ -80,6 +80,72 @@ func TestUpdateSettingsEnableStepUpFailsClosedWithoutUserService(t *testing.T) {
 	require.NotEqual(t, "true", repo.values[service.SettingKeyStepUpEnabled])
 }
 
+type stepUpEnrollmentStub struct {
+	service.PasskeyRepository
+	enrolled bool
+}
+
+func (s stepUpEnrollmentStub) ListByUserID(_ context.Context, userID int64) ([]service.PasskeyCredentialRecord, error) {
+	if !s.enrolled || userID != 7 {
+		return nil, nil
+	}
+	return []service.PasskeyCredentialRecord{{UserID: userID}}, nil
+}
+
+func newPasskeyRetirementSettingsHandler(t *testing.T, enrolled bool) (*SettingHandler, *settingHandlerRepoStub) {
+	t.Helper()
+	cfg := &config.Config{
+		Default: config.DefaultConfig{UserConcurrency: 5},
+		WebAuthn: config.WebAuthnConfig{
+			Enabled:               true,
+			TotpRetirementEnabled: true,
+			RPID:                  "example.com",
+			RPDisplayName:         "Test",
+			RPOrigins:             []string{"https://example.com"},
+		},
+	}
+	repo := &settingHandlerRepoStub{values: map[string]string{service.SettingKeyTotpEnabled: "true"}}
+	svc := service.NewSettingService(repo, cfg)
+	h := NewSettingHandler(svc, nil, nil, nil, nil, nil, nil)
+	passkeys, err := service.NewPasskeyService(cfg, stepUpEnrollmentStub{enrolled: enrolled}, nil, nil)
+	require.NoError(t, err)
+	totp := service.NewTotpService(nil, nil, nil, svc, nil, nil)
+	totp.ConfigurePasskeyStepUp(passkeys, true)
+	h.SetStepUpDeps(totp, nil)
+	return h, repo
+}
+
+func TestUpdateSettingsKeepsMigrationFactorsAvailable(t *testing.T) {
+	h, repo := newPasskeyRetirementSettingsHandler(t, false)
+
+	rec := doUpdateSettings(t, h, map[string]any{"passkey_enabled": false}, nil)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Contains(t, rec.Body.String(), "PASSKEY_RETIREMENT_REQUIRED")
+
+	rec = doUpdateSettings(t, h, map[string]any{"totp_enabled": false}, nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, "true", repo.values[service.SettingKeyPasskeyEnabled])
+	require.Equal(t, "true", repo.values[service.SettingKeyTotpEnabled])
+}
+
+func TestUpdateSettingsStepUpEnableUsesPasskeyEnrollmentDuringRetirement(t *testing.T) {
+	prepare := func(c *gin.Context) {
+		c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 7})
+		c.Set(middleware.ContextKeySessionID, "browser")
+		c.Set("auth_method", service.AuditAuthMethodJWT)
+	}
+	mustEnroll, repo := newPasskeyRetirementSettingsHandler(t, false)
+	rejected := doUpdateSettings(t, mustEnroll, map[string]any{"step_up_enabled": true}, prepare)
+	require.Equal(t, http.StatusBadRequest, rejected.Code)
+	require.Contains(t, rejected.Body.String(), "STEP_UP_ENABLE_REQUIRES_PASSKEY")
+	require.NotEqual(t, "true", repo.values[service.SettingKeyStepUpEnabled])
+
+	enrolled, repo := newPasskeyRetirementSettingsHandler(t, true)
+	accepted := doUpdateSettings(t, enrolled, map[string]any{"step_up_enabled": true}, prepare)
+	require.Equal(t, http.StatusOK, accepted.Code, accepted.Body.String())
+	require.Equal(t, "true", repo.values[service.SettingKeyStepUpEnabled])
+}
+
 // 关闭开关（true→false）本身是敏感操作：无认证上下文时被 step-up 门控以 401 拦截。
 func TestUpdateSettingsDisableStepUpRequiresStepUp(t *testing.T) {
 	h, repo := newStepUpSwitchTestHandler(t, map[string]string{

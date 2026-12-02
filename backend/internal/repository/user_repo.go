@@ -1547,6 +1547,9 @@ func applyUserEntityToService(dst *service.User, src *dbent.User) {
 	dst.SignupSource = src.SignupSource
 	dst.LastLoginAt = src.LastLoginAt
 	dst.LastActiveAt = src.LastActiveAt
+	dst.PasskeyRequired = src.PasskeyRequired
+	dst.TokenVersion = src.TokenVersion
+	dst.TokenVersionResolved = false
 	dst.CreatedAt = src.CreatedAt
 	dst.UpdatedAt = src.UpdatedAt
 }

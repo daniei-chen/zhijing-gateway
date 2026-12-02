@@ -11,6 +11,15 @@ export interface ReleaseInfo {
   html_url: string
 }
 
+export interface UpstreamVersionInfo {
+  baseline_version: string
+  latest_version?: string
+  status: 'behind' | 'aligned' | 'baseline_ahead' | 'unavailable'
+  release_gap?: number
+  html_url?: string
+  stale?: boolean
+}
+
 export interface VersionInfo {
   current_version: string
   latest_version: string
@@ -19,6 +28,7 @@ export interface VersionInfo {
   cached: boolean
   warning?: string
   build_type: string // "source" for manual builds, "release" for CI builds
+  upstream?: UpstreamVersionInfo
 }
 
 /**

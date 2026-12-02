@@ -228,6 +228,34 @@ func (_c *UserCreate) SetNillableTotpEnabledAt(v *time.Time) *UserCreate {
 	return _c
 }
 
+// SetPasskeyRequired sets the "passkey_required" field.
+func (_c *UserCreate) SetPasskeyRequired(v bool) *UserCreate {
+	_c.mutation.SetPasskeyRequired(v)
+	return _c
+}
+
+// SetNillablePasskeyRequired sets the "passkey_required" field if the given value is not nil.
+func (_c *UserCreate) SetNillablePasskeyRequired(v *bool) *UserCreate {
+	if v != nil {
+		_c.SetPasskeyRequired(*v)
+	}
+	return _c
+}
+
+// SetTokenVersion sets the "token_version" field.
+func (_c *UserCreate) SetTokenVersion(v int64) *UserCreate {
+	_c.mutation.SetTokenVersion(v)
+	return _c
+}
+
+// SetNillableTokenVersion sets the "token_version" field if the given value is not nil.
+func (_c *UserCreate) SetNillableTokenVersion(v *int64) *UserCreate {
+	if v != nil {
+		_c.SetTokenVersion(*v)
+	}
+	return _c
+}
+
 // SetSignupSource sets the "signup_source" field.
 func (_c *UserCreate) SetSignupSource(v string) *UserCreate {
 	_c.mutation.SetSignupSource(v)
@@ -646,6 +674,14 @@ func (_c *UserCreate) defaults() error {
 		v := user.DefaultTotpEnabled
 		_c.mutation.SetTotpEnabled(v)
 	}
+	if _, ok := _c.mutation.PasskeyRequired(); !ok {
+		v := user.DefaultPasskeyRequired
+		_c.mutation.SetPasskeyRequired(v)
+	}
+	if _, ok := _c.mutation.TokenVersion(); !ok {
+		v := user.DefaultTokenVersion
+		_c.mutation.SetTokenVersion(v)
+	}
 	if _, ok := _c.mutation.SignupSource(); !ok {
 		v := user.DefaultSignupSource
 		_c.mutation.SetSignupSource(v)
@@ -739,6 +775,12 @@ func (_c *UserCreate) check() error {
 	}
 	if _, ok := _c.mutation.TotpEnabled(); !ok {
 		return &ValidationError{Name: "totp_enabled", err: errors.New(`ent: missing required field "User.totp_enabled"`)}
+	}
+	if _, ok := _c.mutation.PasskeyRequired(); !ok {
+		return &ValidationError{Name: "passkey_required", err: errors.New(`ent: missing required field "User.passkey_required"`)}
+	}
+	if _, ok := _c.mutation.TokenVersion(); !ok {
+		return &ValidationError{Name: "token_version", err: errors.New(`ent: missing required field "User.token_version"`)}
 	}
 	if _, ok := _c.mutation.SignupSource(); !ok {
 		return &ValidationError{Name: "signup_source", err: errors.New(`ent: missing required field "User.signup_source"`)}
@@ -852,6 +894,14 @@ func (_c *UserCreate) createSpec() (*User, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.TotpEnabledAt(); ok {
 		_spec.SetField(user.FieldTotpEnabledAt, field.TypeTime, value)
 		_node.TotpEnabledAt = &value
+	}
+	if value, ok := _c.mutation.PasskeyRequired(); ok {
+		_spec.SetField(user.FieldPasskeyRequired, field.TypeBool, value)
+		_node.PasskeyRequired = value
+	}
+	if value, ok := _c.mutation.TokenVersion(); ok {
+		_spec.SetField(user.FieldTokenVersion, field.TypeInt64, value)
+		_node.TokenVersion = value
 	}
 	if value, ok := _c.mutation.SignupSource(); ok {
 		_spec.SetField(user.FieldSignupSource, field.TypeString, value)
@@ -1361,6 +1411,36 @@ func (u *UserUpsert) ClearTotpEnabledAt() *UserUpsert {
 	return u
 }
 
+// SetPasskeyRequired sets the "passkey_required" field.
+func (u *UserUpsert) SetPasskeyRequired(v bool) *UserUpsert {
+	u.Set(user.FieldPasskeyRequired, v)
+	return u
+}
+
+// UpdatePasskeyRequired sets the "passkey_required" field to the value that was provided on create.
+func (u *UserUpsert) UpdatePasskeyRequired() *UserUpsert {
+	u.SetExcluded(user.FieldPasskeyRequired)
+	return u
+}
+
+// SetTokenVersion sets the "token_version" field.
+func (u *UserUpsert) SetTokenVersion(v int64) *UserUpsert {
+	u.Set(user.FieldTokenVersion, v)
+	return u
+}
+
+// UpdateTokenVersion sets the "token_version" field to the value that was provided on create.
+func (u *UserUpsert) UpdateTokenVersion() *UserUpsert {
+	u.SetExcluded(user.FieldTokenVersion)
+	return u
+}
+
+// AddTokenVersion adds v to the "token_version" field.
+func (u *UserUpsert) AddTokenVersion(v int64) *UserUpsert {
+	u.Add(user.FieldTokenVersion, v)
+	return u
+}
+
 // SetSignupSource sets the "signup_source" field.
 func (u *UserUpsert) SetSignupSource(v string) *UserUpsert {
 	u.Set(user.FieldSignupSource, v)
@@ -1797,6 +1877,41 @@ func (u *UserUpsertOne) UpdateTotpEnabledAt() *UserUpsertOne {
 func (u *UserUpsertOne) ClearTotpEnabledAt() *UserUpsertOne {
 	return u.Update(func(s *UserUpsert) {
 		s.ClearTotpEnabledAt()
+	})
+}
+
+// SetPasskeyRequired sets the "passkey_required" field.
+func (u *UserUpsertOne) SetPasskeyRequired(v bool) *UserUpsertOne {
+	return u.Update(func(s *UserUpsert) {
+		s.SetPasskeyRequired(v)
+	})
+}
+
+// UpdatePasskeyRequired sets the "passkey_required" field to the value that was provided on create.
+func (u *UserUpsertOne) UpdatePasskeyRequired() *UserUpsertOne {
+	return u.Update(func(s *UserUpsert) {
+		s.UpdatePasskeyRequired()
+	})
+}
+
+// SetTokenVersion sets the "token_version" field.
+func (u *UserUpsertOne) SetTokenVersion(v int64) *UserUpsertOne {
+	return u.Update(func(s *UserUpsert) {
+		s.SetTokenVersion(v)
+	})
+}
+
+// AddTokenVersion adds v to the "token_version" field.
+func (u *UserUpsertOne) AddTokenVersion(v int64) *UserUpsertOne {
+	return u.Update(func(s *UserUpsert) {
+		s.AddTokenVersion(v)
+	})
+}
+
+// UpdateTokenVersion sets the "token_version" field to the value that was provided on create.
+func (u *UserUpsertOne) UpdateTokenVersion() *UserUpsertOne {
+	return u.Update(func(s *UserUpsert) {
+		s.UpdateTokenVersion()
 	})
 }
 
@@ -2428,6 +2543,41 @@ func (u *UserUpsertBulk) UpdateTotpEnabledAt() *UserUpsertBulk {
 func (u *UserUpsertBulk) ClearTotpEnabledAt() *UserUpsertBulk {
 	return u.Update(func(s *UserUpsert) {
 		s.ClearTotpEnabledAt()
+	})
+}
+
+// SetPasskeyRequired sets the "passkey_required" field.
+func (u *UserUpsertBulk) SetPasskeyRequired(v bool) *UserUpsertBulk {
+	return u.Update(func(s *UserUpsert) {
+		s.SetPasskeyRequired(v)
+	})
+}
+
+// UpdatePasskeyRequired sets the "passkey_required" field to the value that was provided on create.
+func (u *UserUpsertBulk) UpdatePasskeyRequired() *UserUpsertBulk {
+	return u.Update(func(s *UserUpsert) {
+		s.UpdatePasskeyRequired()
+	})
+}
+
+// SetTokenVersion sets the "token_version" field.
+func (u *UserUpsertBulk) SetTokenVersion(v int64) *UserUpsertBulk {
+	return u.Update(func(s *UserUpsert) {
+		s.SetTokenVersion(v)
+	})
+}
+
+// AddTokenVersion adds v to the "token_version" field.
+func (u *UserUpsertBulk) AddTokenVersion(v int64) *UserUpsertBulk {
+	return u.Update(func(s *UserUpsert) {
+		s.AddTokenVersion(v)
+	})
+}
+
+// UpdateTokenVersion sets the "token_version" field to the value that was provided on create.
+func (u *UserUpsertBulk) UpdateTokenVersion() *UserUpsertBulk {
+	return u.Update(func(s *UserUpsert) {
+		s.UpdateTokenVersion()
 	})
 }
 

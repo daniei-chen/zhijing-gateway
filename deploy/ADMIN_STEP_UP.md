@@ -21,7 +21,7 @@
 - **S5 证据销毁**：不可逆销毁审计、计费或备份证据。
 
 不拦：只读查询；可回滚的业务对象 CRUD；上游账号/代理的运维动作；连通性探测；策略调参；
-以及 TOTP 引导通道（见下）。
+以及身份验证设置的引导通道（见下）。
 
 ## 强制清单（121 条）
 
@@ -180,20 +180,20 @@
 | 上游账号/代理运维 | 38 | 刷新、清错误、额度、用量、统计、复制、探测；可重试可回滚 |
 | 连通性探测 | 13 | test/probe/preview/quality-check，只回报结果 |
 | 策略调参 | 29 | 限流、告警、日志级别、冷却窗口；不改凭据、不迁资金、不销毁证据 |
-| TOTP 引导通道 | 1 | `PUT /admin/settings`（见下） |
-| 独立硬门 | 2 | `/audit-logs/clear` 走 handler 内现场 TOTP；`/system/update` 走 #27 三重门 |
+| 身份验证引导通道 | 1 | `PUT /admin/settings`（见下） |
+| 独立硬门 | 2 | `/audit-logs/clear` 每次单独核验身份，`/system/update` 走 #27 三重门 |
 | 证据削弱（残留） | 4 | 风控/审计开关、单条误报清理；削弱采集但不销毁已有证据 |
 
 ### `/system/update` 与 `/audit-logs/clear` 为什么不在此表
 
-两者已被更严的门挡住：`/system/update` 走 #27 的三重硬门（enabled + 对端 CIDR + 强制 step-up，
-不读全局开关），`/audit-logs/clear` 在 handler 内做现场 TOTP 校验（不复用 sudo 窗口）。本 PR 不改这两道门。
+`/system/update` 走 #27 的三重硬门（enabled + 对端 CIDR + 强制 step-up，不读全局开关）。
+`/audit-logs/clear` 对每次清空单独验证身份。迁移模式关闭时验证 TOTP，开启时验证一次性的
+`audit-clear` 通行密钥挑战。普通管理操作的 step-up 授权不能用于清空审计日志。
 
 ### 为什么 `PUT /admin/settings` 不拦
 
-`totp_enabled` 默认 false。若把总面板也拦死，一个从未绑定 TOTP 的部署**没有任何端点**能打开 TOTP
-功能 → 无人可管，这是死锁而不是加固。它保留在全局开关下，并保留 handler 内既有的条件强制
-（关闭 step-up 开关本身走 `EnforceStepUpAlways`）。
+新部署需要进入总面板设置验证方式。该端点保留现有的条件验证，关闭 step-up 开关本身仍需通过
+`EnforceStepUpAlways`。开启开关前，操作人需已注册当前部署使用的验证方式。
 
 代价是它能改 SMTP、支付、风控、审计开关。因此**每次设置写入都会在审计里留下
 `settings_write_without_step_up` 标记**（无 step-up 授权时才写），事后可区分「sudo 窗口内改设置」
@@ -201,17 +201,15 @@
 
 ## 升级影响（必读）
 
-### 1. 前置条件：先开 TOTP，再升级
+### 1. 管理员切换验证方式
 
-强制门要求「本人已启用 TOTP + 本会话完成过 step-up」。默认部署 `totp_enabled` 也是 false，
-所以**默认配置下这些端点会返回 `STEP_UP_TOTP_NOT_ENABLED`**，等于新装部署一升级就失去这些功能。
-升级顺序必须是：
+未开启 `webauthn.totp_retirement_enabled` 时，管理员需要已绑定 TOTP，并用当前会话完成 step-up。
+未绑定会收到 `STEP_UP_TOTP_NOT_ENABLED`。
 
-1. 在系统设置里打开 TOTP 功能（`PUT /admin/settings`，此端点不受强制门影响）；
-2. 给每个需要这些权限的管理员绑定 TOTP；
-3. 再升级到本版本。
-
-不按这个顺序升级不会丢数据，但管理员会被 403 挡住，直到补齐第 1、2 步。
+开启 `webauthn.totp_retirement_enabled` 后，管理操作要求操作人使用通行密钥验证。启用前先用部署的实际
+HTTPS 地址测试 WebAuthn，并确认每个需要敏感权限的管理员都能使用通行密钥。无可用密钥会收到
+`STEP_UP_PASSKEY_NOT_ENROLLED`。缺少会话 ID 时会收到 `STEP_UP_SESSION_REQUIRED`，需重新登录。
+迁移模式的授权与旧的 TOTP 授权独立，通行密钥验证后的授权最多保留 15 分钟，仅当前浏览器会话可用。
 
 ### 2. 管理员自动化脚本
 
@@ -219,8 +217,7 @@
 无法完成 step-up，这是刻意的（#27 对 `/system/update` 已是这个行为）。脚本侧三条路：
 
 - 把脚本降级到不在清单里的端点（例如账号刷新、用量统计、探测都还在全局开关下）；
-- 改由**浏览器会话 + TOTP step-up** 执行：先 `POST /api/v1/user/totp/step-up` 拿到 sudo 窗口
-  （窗口内可连续操作），再用该会话调这些端点；
+- 由管理员在浏览器里使用部署当前的验证方式完成 step-up，然后执行这些操作；
 - 需要长期无人值守的，改走「人工确认 + 脚本执行」两段式，不要试图绕过门。
 
 **没有配置开关可以关掉这道门**。这是有意的：能关掉的强制门等于没有。
@@ -232,21 +229,21 @@ MCP 管理工具复用同一套管理路由，`auth_method=mcp_oauth` 属机器�
 
 ### 4. 前端
 
-`api/client.ts` 认 `STEP_UP_REQUIRED`：弹一次全局 `TotpStepUpDialog`（挂在 `App.vue`），成功后重试
-一次；用户取消或 `STEP_UP_TOTP_NOT_ENABLED` 不重试，按后端文案提示。管理面 sudo 窗口是会话级的，
-所以一次验证覆盖整段会话。原先逐页面接 `useStepUp` 的 7 处保持不变。
+收到 `STEP_UP_REQUIRED` 时，全局对话框会使用部署当前的验证方式。成功后客户端重试一次原操作。
+管理员也可通过个人资料添加通行密钥。
 
 ### 5. 审计
 
 每次判定都写 `forced_step_up_result`（allowed/denied）与 `forced_step_up_reason`
-（`STEP_UP_REQUIRED` / `STEP_UP_TOTP_NOT_ENABLED` / `STEP_UP_ADMIN_API_KEY_FORBIDDEN` /
-`STEP_UP_MCP_OAUTH_FORBIDDEN` / `STEP_UP_UNAVAILABLE`），拒绝同时写一行 warn 进程日志。
+（`STEP_UP_REQUIRED`、`STEP_UP_TOTP_NOT_ENABLED`、`STEP_UP_PASSKEY_NOT_ENROLLED`、
+`STEP_UP_SESSION_REQUIRED`、`STEP_UP_ADMIN_API_KEY_FORBIDDEN`、`STEP_UP_MCP_OAUTH_FORBIDDEN` 或
+`STEP_UP_UNAVAILABLE` 等），拒绝同时写一行 warn 进程日志。
 变更类请求本来就会入审计（403 也入），这里补的是**为什么**被拒。
 
 ## 回滚
 
-没有运行时开关。回滚 = revert 本 PR。若只想临时放开某个端点，改它的路由行（把
-`gin.HandlerFunc(forcedStepUpAuth)` 去掉）并同步改分类表与本文，不要加全局旁路。
+已有账户迁移后，回滚版本必须仍能识别已迁移账户并强制通行密钥登录。保留原有 WebAuthn RP ID、
+来源配置和 `TOTP_ENCRYPTION_KEY`，确保所有实例使用一致的验证策略。
 
 ## 残留风险（本 PR 明确不覆盖）
 

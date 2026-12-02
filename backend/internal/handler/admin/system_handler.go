@@ -48,6 +48,7 @@ func systemUpdateContext(ctx context.Context) (context.Context, context.CancelFu
 
 type systemUpdateService interface {
 	CheckUpdate(ctx context.Context, force bool) (*service.UpdateInfo, error)
+	CheckUpstream(ctx context.Context, force bool) service.UpstreamUpdateInfo
 	PerformUpdate(ctx context.Context) error
 	Rollback() error
 	ListRollbackVersions(ctx context.Context) ([]service.RollbackVersion, error)
@@ -56,6 +57,11 @@ type systemUpdateService interface {
 
 // NewSystemHandler creates a new SystemHandler
 func NewSystemHandler(updateSvc systemUpdateService, lockSvc *service.SystemOperationLockService) *SystemHandler {
+	// The application wiring passes a concrete *UpdateService. Normalize an
+	// absent dependency before it is stored as a typed-nil interface.
+	if svc, ok := updateSvc.(*service.UpdateService); ok && svc == nil {
+		updateSvc = nil
+	}
 	return &SystemHandler{
 		updateSvc: updateSvc,
 		lockSvc:   lockSvc,
@@ -91,13 +97,24 @@ func (h *SystemHandler) GetVersion(c *gin.Context) {
 // CheckUpdates checks for available updates
 // GET /api/v1/admin/system/check-updates
 func (h *SystemHandler) CheckUpdates(c *gin.Context) {
+	if h == nil || h.updateSvc == nil {
+		response.Error(c, http.StatusServiceUnavailable, "Version information unavailable")
+		return
+	}
 	force := c.Query("force") == "true"
-	info, err := h.updateSvc.CheckUpdate(c.Request.Context(), force)
+	ctx, cancel := context.WithCancel(c.Request.Context())
+	defer cancel()
+	upstream := make(chan service.UpstreamUpdateInfo, 1)
+	go func() { upstream <- h.updateSvc.CheckUpstream(ctx, force) }()
+	info, err := h.updateSvc.CheckUpdate(ctx, force)
 	if err != nil {
 		response.Error(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	response.Success(c, info)
+	response.Success(c, struct {
+		*service.UpdateInfo
+		Upstream service.UpstreamUpdateInfo `json:"upstream"`
+	}{UpdateInfo: info, Upstream: <-upstream})
 }
 
 // PerformUpdate downloads and applies the update

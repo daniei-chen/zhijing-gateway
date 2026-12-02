@@ -45,6 +45,9 @@ export default {
       message: 'This permanently deletes all audit logs and cannot be undone. The clear action itself is recorded. Continue?',
       totpTitle: 'Enter Two-Factor Code',
       totpHint: 'Clearing audit logs requires a fresh TOTP verification.',
+      passkeyTitle: 'Verify with Passkey',
+      passkeyHint: 'Use a passkey to verify your identity before permanently clearing the audit logs.',
+      verifyAndClear: 'Verify and Clear Logs',
       success: 'Cleared {count} audit log(s)',
       failed: 'Failed to clear audit logs'
     }

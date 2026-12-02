@@ -238,6 +238,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { extractApiErrorCode } from '@/utils/apiError'
 import { AuthLayout } from '@/components/layout'
 import PendingOAuthCreateAccountForm, {
   type PendingOAuthCreateAccountPayload
@@ -540,6 +541,7 @@ function switchToCreateAccountMode() {
 }
 
 function getRequestErrorMessage(error: unknown, fallback: string): string {
+  if (extractApiErrorCode(error) === 'PASSKEY_LOGIN_REQUIRED') return t('auth.errors.PASSKEY_LOGIN_REQUIRED')
   const err = error as { message?: string; response?: { data?: { detail?: string; message?: string } } }
   return err.response?.data?.detail || err.response?.data?.message || err.message || fallback
 }
@@ -779,7 +781,9 @@ onMounted(async () => {
 
     if (error) {
       const i18nKey = `auth.dingtalk.error.${error}`
-      errorMessage.value = te(i18nKey) ? t(i18nKey) : (errorDesc || error)
+      errorMessage.value = (error === 'PASSKEY_LOGIN_REQUIRED' || params.get('error_message') === 'PASSKEY_LOGIN_REQUIRED')
+        ? t('auth.errors.PASSKEY_LOGIN_REQUIRED')
+        : te(i18nKey) ? t(i18nKey) : (errorDesc || error)
       isProcessing.value = false
       return
     }

@@ -393,33 +393,54 @@ type UpdateSettingsRequest struct {
 	AllowUserViewErrorRequests *bool `json:"allow_user_view_error_requests"`
 }
 
-// UpdateSettings 更新系统设置
-// PUT /api/v1/admin/settings
-// ensureActorTotpForStepUp 校验当前操作者具备开启 step-up 门控的条件：
-// 必须是真人管理员会话（admin API key、MCP OAuth 等机器凭证无法完成 TOTP step-up，拒绝）且本人已启用 TOTP。
-// 校验失败时写入错误响应并返回 false。
 // recordSettingsStepUpState 在审计里标记本次设置写入有没有 step-up 授权。
-// 没有授权时只写标记、不拒绝：拒绝会让 TOTP 功能关闭的部署无法打开 TOTP。
+// 没有授权时只写标记，允许新部署完成初始化设置。
 func recordSettingsStepUpState(c *gin.Context, totpService *service.TotpService) {
 	subject, ok := middleware.GetAuthSubjectFromContext(c)
 	if !ok || subject.UserID <= 0 || totpService == nil {
 		return
 	}
-	granted, err := totpService.HasStepUpGrant(
-		c.Request.Context(), subject.UserID, middleware.StepUpSessionKey(c, subject.UserID))
+	ctx := c.Request.Context()
+	var granted bool
+	var err error
+	if totpService.PasskeyStepUpEnabled() {
+		granted, err = totpService.HasPasskeyStepUpGrant(ctx, subject.UserID, middleware.PasskeyStepUpSessionID(c))
+	} else {
+		granted, err = totpService.HasStepUpGrant(ctx, subject.UserID, middleware.StepUpSessionKey(c, subject.UserID))
+	}
 	if err != nil || !granted {
 		middleware.SetAuditExtra(c, map[string]any{"settings_write_without_step_up": true})
 	}
 }
 
-func (h *SettingHandler) ensureActorTotpForStepUp(c *gin.Context) bool {
+// ensureActorCanEnableStepUp checks the operator can still satisfy the gate
+// once enabled.
+func (h *SettingHandler) ensureActorCanEnableStepUp(c *gin.Context) bool {
 	if reason, machine := middleware.MachineCredentialReason(c); machine {
 		response.ErrorWithDetails(c, http.StatusForbidden,
-			"Machine credentials cannot enable step-up verification; use an admin session with TOTP enabled",
+			"Machine credentials cannot enable step-up verification; use an interactive admin session",
 			reason, nil)
 		return false
 	}
 	subject, ok := middleware.GetAuthSubjectFromContext(c)
+	if h.totpService.PasskeyStepUpEnabled() {
+		if !ok || subject.UserID <= 0 || middleware.PasskeyStepUpSessionID(c) == "" {
+			response.ErrorWithDetails(c, http.StatusForbidden,
+				"Sign in again to enable passkey step-up verification", "STEP_UP_SESSION_REQUIRED", nil)
+			return false
+		}
+		enrolled, err := h.totpService.HasPasskeyStepUpCredentials(c.Request.Context(), subject.UserID)
+		if err != nil {
+			response.ErrorWithDetails(c, http.StatusServiceUnavailable,
+				"Step-up verification service unavailable", "STEP_UP_UNAVAILABLE", nil)
+			return false
+		}
+		if !enrolled {
+			response.ErrorWithDetails(c, http.StatusBadRequest,
+				"Add a passkey to your account before turning on step-up verification", "STEP_UP_ENABLE_REQUIRES_PASSKEY", nil)
+		}
+		return enrolled
+	}
 	if !ok || subject.UserID <= 0 {
 		response.ErrorWithDetails(c, http.StatusForbidden,
 			"Enabling step-up verification requires an authenticated admin session",
@@ -435,7 +456,7 @@ func (h *SettingHandler) ensureActorTotpForStepUp(c *gin.Context) bool {
 		response.ErrorFrom(c, err)
 		return false
 	}
-	if !user.TotpEnabled {
+	if user == nil || !user.TotpEnabled {
 		response.ErrorWithDetails(c, http.StatusBadRequest,
 			"Enable two-factor authentication (TOTP) for your account before turning on step-up verification",
 			"STEP_UP_ENABLE_REQUIRES_TOTP", nil)
@@ -517,9 +538,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	}
 	auditReq := settingsAuditRequest(req)
 	omitted := omittedSettingKeys(sentFields)
-	// 已知残留：PUT /admin/settings 不在强制 step-up 名单里（totp_enabled 默认 false 时，
-	// 它是唯一能打开 TOTP 的入口，拦了会让未绑定 TOTP 的部署无人可管）。这里给每次设置写入
-	// 记下本次是否带着 step-up 授权，事后可区分「sudo 窗口内改设置」与「仅凭管理员会话改设置」。
+	// 设置初始化需要允许无复核授权的请求，因此这里在审计中记录该状态。
 	recordSettingsStepUpState(c, h.totpService)
 
 	previousSettings, err := h.settingService.GetAllSettings(c.Request.Context())
@@ -547,6 +566,15 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	if req.PasskeyEnabled != nil {
 		passkeyEnabled = *req.PasskeyEnabled
 	}
+	if h.totpService.PasskeyStepUpEnabled() {
+		if req.PasskeyEnabled != nil && !*req.PasskeyEnabled {
+			response.ErrorWithDetails(c, http.StatusBadRequest,
+				"Passkeys are required during authenticator migration", "PASSKEY_RETIREMENT_REQUIRED", nil)
+			return
+		}
+		passkeyEnabled = true
+		req.TotpEnabled = previousSettings.TotpEnabled
+	}
 	registrationEmailDomainQuotaEnabled := previousSettings.RegistrationEmailDomainQuotaEnabled
 	if req.RegistrationEmailDomainQuotaEnabled != nil {
 		registrationEmailDomainQuotaEnabled = *req.RegistrationEmailDomainQuotaEnabled
@@ -563,11 +591,11 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		forwardedClientIPHeaders = append([]string(nil), (*req.ForwardedClientIPHeaders)...)
 	}
 
-	// 开启敏感操作 step-up 门控属自锁风险操作：仅允许本人已启用 TOTP 的管理员会话开启，
+	// 开启敏感操作 step-up 门控属自锁风险操作：仅允许已配置当前验证方式的管理员开启，
 	// 否则开启后操作者立即被挡在所有敏感操作之外。仅在 false→true 的开启瞬间校验，
 	// 保持开启状态的常规设置保存不受影响。
 	if stepUpEnabled && !previousSettings.StepUpEnabled {
-		if !h.ensureActorTotpForStepUp(c) {
+		if !h.ensureActorCanEnableStepUp(c) {
 			return
 		}
 	}

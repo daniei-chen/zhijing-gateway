@@ -150,6 +150,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { useClipboard } from '@/composables/useClipboard'
+import { extractApiErrorCode } from '@/utils/apiError'
 import { useAppStore, useAuthStore } from '@/stores'
 import { apiClient } from '@/api/client'
 import { buildApiUrl } from '@/api/url'
@@ -313,7 +314,9 @@ async function resumePendingEmailOAuth() {
     appStore.showError(completion.error || t('auth.loginFailed'))
   } catch (e: unknown) {
     const err = e as { message?: string; response?: { data?: { message?: string } } }
-    const message = err.response?.data?.message || err.message || t('auth.loginFailed')
+    const message = extractApiErrorCode(e) === 'PASSKEY_LOGIN_REQUIRED'
+      ? t('auth.errors.PASSKEY_LOGIN_REQUIRED')
+      : err.response?.data?.message || err.message || t('auth.loginFailed')
     appStore.showError(message)
     invalidCallback.value = true
   } finally {
@@ -371,6 +374,11 @@ onMounted(async () => {
     params.get('error_description') || params.get('error_message') || ''
 
   if (fragmentError) {
+    if (fragmentError === 'PASSKEY_LOGIN_REQUIRED' || params.get('error_message') === 'PASSKEY_LOGIN_REQUIRED') {
+      appStore.showError(t('auth.errors.PASSKEY_LOGIN_REQUIRED'))
+      invalidCallback.value = true
+      return
+    }
     appStore.showError(fragmentErrorDescription || fragmentError)
     return
   }

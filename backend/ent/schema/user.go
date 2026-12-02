@@ -77,6 +77,10 @@ func (User) Fields() []ent.Field {
 		field.Time("totp_enabled_at").
 			Optional().
 			Nillable(),
+		field.Bool("passkey_required").
+			Default(false),
+		field.Int64("token_version").
+			Default(0),
 		field.String("signup_source").
 			Validate(func(value string) error {
 				switch value {

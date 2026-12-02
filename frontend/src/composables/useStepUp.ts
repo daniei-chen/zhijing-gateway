@@ -2,7 +2,7 @@
  * Step-up (sudo) 2FA composable.
  *
  * Wraps a sensitive admin action so that when the backend responds with a
- * STEP_UP_REQUIRED error, the caller can prompt for a TOTP code, obtain a
+ * STEP_UP_REQUIRED error, the caller can prompt for verification, obtain a
  * short-lived grant, and transparently retry the original action.
  *
  * Usage in a view:
@@ -16,8 +16,16 @@ import { ref } from 'vue'
 
 /** Error codes the backend uses to signal step-up state. */
 const STEP_UP_REQUIRED = 'STEP_UP_REQUIRED'
-const STEP_UP_TOTP_NOT_ENABLED = 'STEP_UP_TOTP_NOT_ENABLED'
-const STEP_UP_ADMIN_API_KEY_FORBIDDEN = 'STEP_UP_ADMIN_API_KEY_FORBIDDEN'
+const blockedMessages = new Map<string, string>([
+  ['PASSKEY_REQUIRED', 'stepUp.passkeyNotEnrolled'],
+  ['STEP_UP_TOTP_NOT_ENABLED', 'stepUp.notEnabled'],
+  ['STEP_UP_PASSKEY_NOT_ENROLLED', 'stepUp.passkeyNotEnrolled'],
+  ['STEP_UP_ENABLE_REQUIRES_PASSKEY', 'stepUp.passkeyNotEnrolled'],
+  ['STEP_UP_SESSION_REQUIRED', 'stepUp.signInAgain'],
+  ['STEP_UP_ADMIN_API_KEY_FORBIDDEN', 'stepUp.adminApiKeyForbidden'],
+  ['STEP_UP_MCP_OAUTH_FORBIDDEN', 'stepUp.machineCredentialForbidden'],
+  ['STEP_UP_MACHINE_CREDENTIAL_FORBIDDEN', 'stepUp.machineCredentialForbidden']
+])
 
 /**
  * Set by `api/client.ts` on a STEP_UP_REQUIRED rejection once the shared global
@@ -27,7 +35,7 @@ const STEP_UP_ADMIN_API_KEY_FORBIDDEN = 'STEP_UP_ADMIN_API_KEY_FORBIDDEN'
 export type StepUpHandled = 'verified' | 'cancelled'
 
 /**
- * Thrown by run() when the user dismisses the TOTP dialog.
+ * Thrown by run() when the user dismisses the verification dialog.
  * Callers should treat it as a silent no-op, not an error to toast.
  */
 export class StepUpCancelledError extends Error {
@@ -54,7 +62,7 @@ interface ApiError {
 function markerOf(err: unknown): string {
   const e = (err ?? {}) as ApiError
   const candidates = [e.code, e.reason].map((v) => (typeof v === 'string' ? v : ''))
-  return candidates.find((v) => v.startsWith('STEP_UP')) || ''
+  return candidates.find((v) => v.startsWith('STEP_UP') || blockedMessages.has(v)) || ''
 }
 
 export function isStepUpRequired(err: unknown): boolean {
@@ -62,8 +70,7 @@ export function isStepUpRequired(err: unknown): boolean {
 }
 
 export function isStepUpBlocked(err: unknown): boolean {
-  const m = markerOf(err)
-  return m === STEP_UP_TOTP_NOT_ENABLED || m === STEP_UP_ADMIN_API_KEY_FORBIDDEN
+  return blockedMessages.has(markerOf(err))
 }
 
 export function stepUpBlockReason(err: unknown): string {
@@ -81,14 +88,7 @@ export function stepUpBlockReason(err: unknown): string {
  */
 export function stepUpFailureKey(err: unknown): string | null | undefined {
   if (isStepUpCancelled(err)) return null
-  switch (stepUpBlockReason(err)) {
-    case STEP_UP_TOTP_NOT_ENABLED:
-      return 'stepUp.notEnabled'
-    case STEP_UP_ADMIN_API_KEY_FORBIDDEN:
-      return 'stepUp.adminApiKeyForbidden'
-    default:
-      return undefined
-  }
+  return blockedMessages.get(stepUpBlockReason(err))
 }
 
 export type StepUpController = ReturnType<typeof useStepUp>
@@ -99,7 +99,7 @@ export function useStepUp() {
   let resolver: ((ok: boolean) => void) | null = null
   let pendingPrompt: Promise<boolean> | null = null
 
-  /** Open the TOTP dialog and resolve true once a grant is obtained. */
+  /** Open verification and resolve true once a grant is obtained. */
   function prompt(): Promise<boolean> {
     if (pendingPrompt) return pendingPrompt
     visible.value = true
@@ -124,9 +124,8 @@ export function useStepUp() {
   }
 
   /**
-   * Run a sensitive action. On STEP_UP_REQUIRED, prompt for a TOTP code and
-   * retry once. STEP_UP_TOTP_NOT_ENABLED / admin-api-key errors are surfaced
-   * to the caller (they cannot be resolved by entering a code). If the user
+   * Run a sensitive action. On STEP_UP_REQUIRED, prompt for verification and
+   * retry once. Prerequisite failures are surfaced to the caller. If the user
    * cancels the prompt, a StepUpCancelledError is thrown so callers can
    * distinguish "user changed their mind" from real failures.
    */

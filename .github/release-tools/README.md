@@ -8,6 +8,12 @@ Go caches are isolated by target and refreshed on each source commit, with fallb
 
 All build jobs use the commit resolved by `prepare`, including a manual release's selected tag. Helper scripts come from the workflow revision and are passed as a run-local artifact, so older application tags do not need to contain the new scripts. The workflow serializes release runs to prevent simultaneous updates to moving image tags.
 
+## 发新版本
+
+先核对 GitHub 最新发布和远端标签，在发布 PR 里一起更新 `backend/cmd/server/VERSION` 和版本说明。这样有标签与无标签检出可以报告同一个版本，也不需要发布机器人向受保护的 `main` 推送版本文件。待 PR 必需检查通过并合入后，在合并提交上创建附注标签。标签首行用发布标题，空一行后附上发布说明，供 Release 工作流读取。
+
+只推送准备发布的一个标签。Release 工作流负责构建、校验和上传 GitHub 发行包及容器镜像。检查 Release 已发布且包含所需资产后，控制台的常规检查会从智境仓库读到这个版本。Sub2API 的版本和资产属于独立的数据来源。
+
 ## Validate without publication
 
 From a branch containing this workflow:

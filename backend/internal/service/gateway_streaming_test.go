@@ -42,7 +42,7 @@ func TestParseSSEUsage_MessageStart(t *testing.T) {
 	require.Equal(t, 100, usage.InputTokens)
 	require.Equal(t, 50, usage.CacheCreationInputTokens)
 	require.Equal(t, 200, usage.CacheReadInputTokens)
-	require.Equal(t, 0, usage.OutputTokens, "message_start 不应设置 output_tokens")
+	require.Equal(t, 0, usage.OutputTokens, "message_start 未携带 output_tokens 时输出用量保持 0")
 }
 
 func TestParseSSEUsage_MessageDelta(t *testing.T) {
@@ -61,13 +61,14 @@ func TestParseSSEUsage_DeltaDoesNotOverwriteStartValues(t *testing.T) {
 	usage := &ClaudeUsage{}
 
 	// 先处理 message_start
-	svc.parseSSEUsage(`{"type":"message_start","message":{"usage":{"input_tokens":100}}}`, usage)
+	svc.parseSSEUsage(`{"type":"message_start","message":{"usage":{"input_tokens":100,"output_tokens":8}}}`, usage)
 	require.Equal(t, 100, usage.InputTokens)
+	require.Equal(t, 8, usage.OutputTokens)
 
 	// 再处理 message_delta（output_tokens > 0, input_tokens = 0）
 	svc.parseSSEUsage(`{"type":"message_delta","usage":{"output_tokens":50}}`, usage)
 	require.Equal(t, 100, usage.InputTokens, "delta 中 input_tokens=0 不应覆盖 start 中的值")
-	require.Equal(t, 50, usage.OutputTokens)
+	require.Equal(t, 50, usage.OutputTokens, "message_delta 应以累计值覆盖已记录的输出用量")
 }
 
 func TestParseSSEUsage_DeltaOverwritesWithNonZero(t *testing.T) {

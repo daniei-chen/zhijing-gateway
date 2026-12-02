@@ -217,6 +217,7 @@ export default {
       security: {
         passkey: 'Passkey 登录',
         passkeyHint: '当依赖方配置有效时，允许无密码登录及用户自行管理 Passkey。',
+        passkeyRetirementHint: '验证码 App 退出期间，服务端保持通行密钥可用。已绑定验证码 App 的用户可在个人资料中切换。',
         passkeyConfigured: 'WebAuthn 依赖方配置有效。',
         passkeyNotConfigured: '请先配置有效的 RP ID 与允许的 HTTPS 来源，再启用 Passkey 登录。',
         passkeyRPID: 'RP ID',
@@ -225,7 +226,9 @@ export default {
         passkeyDeploymentHint: '请由服务器运维在部署配置中将 webauthn.enabled 设为 true，填写 webauthn.rp_id（仅域名）与 webauthn.rp_origins（完整 HTTPS 来源），然后重启服务。',
         stepUp: '敏感操作二次验证 (step-up 2FA)',
         stepUpHint: '开启后，账号/代理导出、备份创建与下载、S3 配置修改、提升管理员等敏感操作需要先完成 TOTP 二次验证（15 分钟内有效）。开启前需本人已启用 2FA；关闭该开关本身也需要二次验证。',
+        stepUpPasskeyHint: '开启后，更多敏感操作需要通行密钥验证，验证有效期为 15 分钟。开启前请先为当前账户添加通行密钥。',
         stepUpEnableRequiresTotp: '开启敏感操作二次验证前，请先在个人资料中为当前账号启用 2FA (TOTP)。',
+        stepUpEnableRequiresPasskey: '开启敏感操作二次验证前，请先在个人资料中为当前账户添加通行密钥。',
         sessionBinding: '会话 IP/UA 绑定',
         sessionBindingHint: '将登录会话与客户端 IP 和 User-Agent 绑定，任一变化即强制该会话失效并需重新登录（提升被盗凭证的利用门槛）。',
         auditRetention: '操作日志保留天数',

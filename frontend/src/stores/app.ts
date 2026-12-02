@@ -10,9 +10,12 @@ import { i18n } from '@/i18n'
 import {
   checkUpdates as checkUpdatesAPI,
   type VersionInfo,
-  type ReleaseInfo
+  type ReleaseInfo,
+  type UpstreamVersionInfo
 } from '@/api/admin/system'
 import { getPublicSettings as fetchPublicSettingsAPI } from '@/api/auth'
+
+export const VERSION_REFRESH_INTERVAL_MS = 15 * 60 * 1000
 
 export const useAppStore = defineStore('app', () => {
   // ==================== State ====================
@@ -43,6 +46,11 @@ export const useAppStore = defineStore('app', () => {
   const hasUpdate = ref<boolean>(false)
   const buildType = ref<string>('source')
   const releaseInfo = ref<ReleaseInfo | null>(null)
+  const upstreamVersion = ref<UpstreamVersionInfo | null>(null)
+  const versionCheckFailed = ref(false)
+  let versionSnapshot: VersionInfo | null = null
+  let versionFetchedAt = 0
+  let versionRequest: Promise<VersionInfo | null> | null = null
 
   // Auto-incrementing ID for toasts
   let toastIdCounter = 0
@@ -240,48 +248,64 @@ export const useAppStore = defineStore('app', () => {
    * Fetch version info (uses cache unless force=true)
    * @param force - Force refresh from API
    */
-  async function fetchVersion(force = false): Promise<VersionInfo | null> {
-    // Return cached data if available and not forcing refresh
-    if (versionLoaded.value && !force) {
-      return {
-        current_version: currentVersion.value,
-        latest_version: latestVersion.value,
-        has_update: hasUpdate.value,
-        build_type: buildType.value,
-        release_info: releaseInfo.value || undefined,
-        cached: true
-      }
-    }
-
-    // Prevent duplicate requests
-    if (versionLoading.value) {
-      return null
+  function fetchVersion(force = false): Promise<VersionInfo | null> {
+    if (versionRequest) return versionRequest
+    if (versionSnapshot && !force && Date.now() - versionFetchedAt < VERSION_REFRESH_INTERVAL_MS) {
+      return Promise.resolve({ ...versionSnapshot, cached: true })
     }
 
     versionLoading.value = true
-    try {
-      const data = await checkUpdatesAPI(force)
-      currentVersion.value = data.current_version
-      latestVersion.value = data.latest_version
-      hasUpdate.value = data.has_update
-      buildType.value = data.build_type || 'source'
-      releaseInfo.value = data.release_info || null
-      versionLoaded.value = true
-      return data
-    } catch (error) {
-      console.error('Failed to fetch version:', error)
-      return null
-    } finally {
-      versionLoading.value = false
-    }
+    // Use the request time so the next polling tick can refresh an expired snapshot.
+    const startedAt = Date.now()
+    const request = checkUpdatesAPI(force)
+      .then((data) => {
+        if (versionRequest !== request) return null
+        currentVersion.value = data.current_version
+        latestVersion.value = data.latest_version
+        hasUpdate.value = data.has_update
+        buildType.value = data.build_type || 'source'
+        releaseInfo.value = data.release_info || null
+        upstreamVersion.value = data.upstream || null
+        versionCheckFailed.value = Boolean(data.warning)
+        versionSnapshot = data
+        versionFetchedAt = startedAt
+        versionLoaded.value = true
+        return data
+      })
+      .catch((error) => {
+        if (versionRequest === request) {
+          versionCheckFailed.value = true
+          if (upstreamVersion.value && versionSnapshot) {
+            upstreamVersion.value = { ...upstreamVersion.value, stale: true }
+            versionSnapshot = { ...versionSnapshot, upstream: upstreamVersion.value }
+          }
+          console.error('Failed to fetch version:', error)
+        }
+        return null
+      })
+      .finally(() => {
+        if (versionRequest === request) {
+          versionRequest = null
+          versionLoading.value = false
+        }
+      })
+    versionRequest = request
+    return request
   }
 
   /**
    * Clear version cache (e.g., after update)
    */
   function clearVersionCache(): void {
+    versionRequest = null
+    versionSnapshot = null
+    versionLoading.value = false
     versionLoaded.value = false
+    latestVersion.value = ''
     hasUpdate.value = false
+    releaseInfo.value = null
+    upstreamVersion.value = null
+    versionCheckFailed.value = false
   }
 
   // ==================== Public Settings Management ====================
@@ -463,6 +487,8 @@ export const useAppStore = defineStore('app', () => {
     hasUpdate,
     buildType,
     releaseInfo,
+    upstreamVersion,
+    versionCheckFailed,
 
     // Computed
     hasActiveToasts,

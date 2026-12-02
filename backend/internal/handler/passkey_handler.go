@@ -21,6 +21,7 @@ type PasskeyHandler struct {
 	passkeys    *service.PasskeyService
 	authService *service.AuthService
 	settingSvc  *service.SettingService
+	totpService *service.TotpService
 }
 
 func NewPasskeyHandler(
@@ -44,6 +45,7 @@ type passkeyFinishRequest struct {
 	SessionToken string          `json:"session_token" binding:"required"`
 	Name         string          `json:"name,omitempty"`
 	Credential   json.RawMessage `json:"credential" binding:"required"`
+	TotpCode     string          `json:"totp_code,omitempty"`
 }
 
 type passkeyBeginLoginRequest struct {
@@ -121,7 +123,12 @@ func (h *PasskeyHandler) FinishLogin(c *gin.Context) {
 	middleware2.SetAuditActor(c, user.ID, user.Email)
 	c.Set("auth_method", service.AuditAuthMethodPasskey)
 	h.authService.RecordSuccessfulLogin(c.Request.Context(), user.ID)
-	respondWithTokenPair(c, h.authService, user)
+	pair, err := h.authService.GeneratePasskeyTokenPair(c.Request.Context(), user)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	respondWithIssuedTokenPair(c, user, pair)
 }
 
 func (h *PasskeyHandler) BeginRegistration(c *gin.Context) {
@@ -131,6 +138,27 @@ func (h *PasskeyHandler) BeginRegistration(c *gin.Context) {
 	subject, ok := middleware2.GetAuthSubjectFromContext(c)
 	if !ok {
 		response.Unauthorized(c, "User not authenticated")
+		return
+	}
+	status, ok := h.passkeyLifecycleStatus(c, subject.UserID)
+	if !ok {
+		return
+	}
+	if status.MigrationRequired {
+		response.ErrorFrom(c, service.ErrTotpRetirementActive)
+		return
+	}
+	if status.PasskeyRequired {
+		sessionID, granted := h.requirePasskeyManagementProof(c)
+		if !granted {
+			return
+		}
+		creation, token, err := h.passkeys.BeginVerifiedRegistration(c.Request.Context(), subject.UserID, sessionID)
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+		response.Success(c, passkeyOptionsResponse{SessionToken: token, Options: creation})
 		return
 	}
 	creation, token, err := h.passkeys.BeginRegistration(c.Request.Context(), subject.UserID, bindPasskeyPassword(c))
@@ -155,6 +183,27 @@ func (h *PasskeyHandler) FinishRegistration(c *gin.Context) {
 		return
 	}
 	credentialRequest := cloneRequestWithJSON(c.Request, req.Credential)
+	status, ok := h.passkeyLifecycleStatus(c, subject.UserID)
+	if !ok {
+		return
+	}
+	if status.MigrationRequired {
+		response.ErrorFrom(c, service.ErrTotpRetirementActive)
+		return
+	}
+	if status.PasskeyRequired {
+		sessionID, granted := h.requirePasskeyManagementProof(c)
+		if !granted {
+			return
+		}
+		credential, err := h.passkeys.FinishVerifiedRegistration(c.Request.Context(), subject.UserID, sessionID, req.SessionToken, req.Name, credentialRequest)
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+		response.Success(c, credential)
+		return
+	}
 	credential, err := h.passkeys.FinishRegistration(
 		c.Request.Context(),
 		subject.UserID,
@@ -201,11 +250,27 @@ func (h *PasskeyHandler) Rename(c *gin.Context) {
 }
 
 func (h *PasskeyHandler) Delete(c *gin.Context) {
+	if !h.requirePasskeysEnabled(c) {
+		return
+	}
 	subject, credentialID, ok := passkeyMutationTarget(c)
 	if !ok {
 		return
 	}
-	if err := h.passkeys.Delete(c.Request.Context(), subject.UserID, credentialID, bindPasskeyPassword(c)); err != nil {
+	status, ok := h.passkeyLifecycleStatus(c, subject.UserID)
+	if !ok {
+		return
+	}
+	var err error
+	if status.PasskeyRequired {
+		if _, granted := h.requirePasskeyManagementProof(c); !granted {
+			return
+		}
+		err = h.passkeys.DeleteVerified(c.Request.Context(), subject.UserID, credentialID)
+	} else {
+		err = h.passkeys.Delete(c.Request.Context(), subject.UserID, credentialID, bindPasskeyPassword(c))
+	}
+	if err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}

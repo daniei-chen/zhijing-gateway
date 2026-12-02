@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
-import { useAppStore } from '@/stores/app'
+import { useAppStore, VERSION_REFRESH_INTERVAL_MS } from '@/stores/app'
+import { checkUpdates, type VersionInfo } from '@/api/admin/system'
 import { getPublicSettings } from '@/api/auth'
 import type { PublicSettings } from '@/types'
 
@@ -81,6 +82,7 @@ describe('useAppStore', () => {
     vi.useFakeTimers()
     localStorage.clear()
     vi.mocked(getPublicSettings).mockReset()
+    vi.mocked(checkUpdates).mockReset()
     // 清除 window.__APP_CONFIG__
     delete (window as any).__APP_CONFIG__
   })
@@ -325,6 +327,80 @@ describe('useAppStore', () => {
   })
 
   // --- 公开设置 ---
+
+  describe('version checks', () => {
+    const versionInfo: VersionInfo = {
+      current_version: '0.1.145',
+      latest_version: '0.1.145',
+      has_update: false,
+      cached: false,
+      build_type: 'release',
+      upstream: {
+        baseline_version: 'v0.2.21',
+        latest_version: 'v0.2.26',
+        status: 'behind',
+        release_gap: 4
+      }
+    }
+
+    it('uses the local cache before its deadline, then refreshes the upstream and local data together', async () => {
+      vi.mocked(checkUpdates).mockResolvedValueOnce(versionInfo).mockResolvedValueOnce({
+        ...versionInfo,
+        upstream: { ...versionInfo.upstream!, latest_version: 'v0.2.27', release_gap: 5 }
+      })
+      const store = useAppStore()
+
+      await store.fetchVersion(false)
+      expect(store.upstreamVersion).toEqual(versionInfo.upstream)
+      expect(await store.fetchVersion(false)).toMatchObject({ cached: true, upstream: versionInfo.upstream })
+      expect(checkUpdates).toHaveBeenCalledTimes(1)
+
+      vi.advanceTimersByTime(VERSION_REFRESH_INTERVAL_MS)
+      await store.fetchVersion(false)
+      expect(checkUpdates).toHaveBeenNthCalledWith(2, false)
+      expect(store.upstreamVersion?.latest_version).toBe('v0.2.27')
+      expect(store.hasUpdate).toBe(false)
+    })
+
+    it('coalesces pending checks and drops a response superseded by version cache invalidation', async () => {
+      const first = createDeferred<VersionInfo>()
+      vi.mocked(checkUpdates).mockReturnValueOnce(first.promise).mockResolvedValueOnce({
+        ...versionInfo,
+        current_version: '0.1.146',
+        latest_version: '0.1.146',
+        upstream: undefined
+      })
+      const store = useAppStore()
+      const initial = store.fetchVersion(false)
+      const concurrent = store.fetchVersion(false)
+      expect(checkUpdates).toHaveBeenCalledTimes(1)
+
+      store.clearVersionCache()
+      await store.fetchVersion(true)
+      expect(checkUpdates).toHaveBeenNthCalledWith(2, true)
+      first.resolve(versionInfo)
+      expect(await initial).toBeNull()
+      expect(await concurrent).toBeNull()
+      expect(store.currentVersion).toBe('0.1.146')
+      expect(store.upstreamVersion).toBeNull()
+      expect(store.versionLoading).toBe(false)
+    })
+
+    it('labels upstream details as stale when the next version check fails', async () => {
+      const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        vi.mocked(checkUpdates).mockResolvedValueOnce(versionInfo).mockRejectedValueOnce(new Error('network'))
+        const store = useAppStore()
+        await store.fetchVersion(false)
+        expect(await store.fetchVersion(true)).toBeNull()
+        expect(store.versionCheckFailed).toBe(true)
+        expect(store.upstreamVersion).toEqual({ ...versionInfo.upstream, stale: true })
+        expect(versionInfo.upstream?.stale).toBeUndefined()
+      } finally {
+        errorLog.mockRestore()
+      }
+    })
+  })
 
   describe('公开设置加载', () => {
     it('并发调用复用并等待同一个请求，包括 force 调用', async () => {

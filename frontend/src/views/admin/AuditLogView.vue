@@ -73,7 +73,12 @@
               <button type="button" class="btn btn-secondary" :disabled="loading" @click="resetFilters">
                 {{ t('common.reset') }}
               </button>
-              <button type="button" class="btn btn-danger" @click="openClearDialog">
+              <button
+                type="button"
+                class="btn btn-danger"
+                :disabled="checkingTotpStatus || clearing"
+                @click="openClearDialog"
+              >
                 <Icon name="trash" size="sm" class="mr-1.5" />
                 {{ t('admin.audit.clearAll') }}
               </button>
@@ -301,7 +306,7 @@
       </template>
     </BaseDialog>
 
-    <!-- Clear confirmation → step-up TOTP -->
+    <!-- Clear confirmation before requesting fresh verification -->
     <ConfirmDialog
       :show="clearConfirmVisible"
       :title="t('admin.audit.clearConfirm.title')"
@@ -313,17 +318,19 @@
       @cancel="clearConfirmVisible = false"
     />
 
-    <!-- TOTP prompt for the clear operation -->
     <BaseDialog
-      :show="clearTotpVisible"
-      :title="t('admin.audit.clearConfirm.totpTitle')"
+      :show="clearVerificationVisible"
+      :title="t(clearWithPasskey ? 'admin.audit.clearConfirm.passkeyTitle' : 'admin.audit.clearConfirm.totpTitle')"
       width="narrow"
       :z-index="60"
-      @close="cancelClearTotp"
+      @close="cancelClearVerification"
     >
       <div class="py-2">
-        <p class="text-sm text-gray-500 dark:text-gray-400">{{ t('admin.audit.clearConfirm.totpHint') }}</p>
+        <p class="text-sm text-gray-500 dark:text-gray-400">
+          {{ t(clearWithPasskey ? 'admin.audit.clearConfirm.passkeyHint' : 'admin.audit.clearConfirm.totpHint') }}
+        </p>
         <input
+          v-if="!clearWithPasskey"
           v-model.trim="clearTotpCode"
           type="text"
           inputmode="numeric"
@@ -335,16 +342,16 @@
         />
       </div>
       <template #footer>
-        <button type="button" class="btn btn-secondary" :disabled="clearing" @click="cancelClearTotp">
+        <button type="button" class="btn btn-secondary" :disabled="clearing" @click="cancelClearVerification">
           {{ t('common.cancel') }}
         </button>
         <button
           type="button"
           class="btn btn-danger"
-          :disabled="clearing || clearTotpCode.length !== 6"
+          :disabled="clearing || (!clearWithPasskey && !validClearTotpCode)"
           @click="submitClear"
         >
-          {{ clearing ? t('common.loading') : t('admin.audit.clearAll') }}
+          {{ t(clearing ? 'common.loading' : clearWithPasskey ? 'admin.audit.clearConfirm.verifyAndClear' : 'admin.audit.clearAll') }}
         </button>
       </template>
     </BaseDialog>
@@ -355,7 +362,8 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI, type AuditLog } from '@/api/admin'
-import { totpAPI } from '@/api'
+import { passkeyAPI, totpAPI } from '@/api'
+import { stepUpFailureKey } from '@/composables/useStepUp'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import DataTable from '@/components/common/DataTable.vue'
@@ -604,17 +612,26 @@ function prettyBody(body: string): string {
   }
 }
 
-// Clear-all flow: confirm → TOTP → clear
 const clearConfirmVisible = ref(false)
-const clearTotpVisible = ref(false)
+const clearVerificationVisible = ref(false)
 const clearTotpCode = ref('')
 const clearing = ref(false)
 const checkingTotpStatus = ref(false)
+const clearWithPasskey = computed(() => appStore.cachedPublicSettings?.totp_retirement_enabled === true)
+const validClearTotpCode = computed(() => /^[0-9]{6}$/.test(clearTotpCode.value))
 
 // 与其他敏感操作一致：未启用 2FA 时直接提示去个人资料启用 TOTP，
 // 而不是弹出一个无法完成的验证码输入框（后端会以 TOTP_NOT_SETUP 拒绝）。
 async function openClearDialog() {
-  if (checkingTotpStatus.value) return
+  if (checkingTotpStatus.value || clearing.value) return
+  if (clearWithPasskey.value) {
+    if (!passkeyAPI.isSupported()) {
+      appStore.showError(t('stepUp.passkeyUnsupported'))
+      return
+    }
+    clearConfirmVisible.value = true
+    return
+  }
   checkingTotpStatus.value = true
   try {
     const status = await totpAPI.getStatus()
@@ -634,24 +651,32 @@ async function openClearDialog() {
 function onClearConfirmed() {
   clearConfirmVisible.value = false
   clearTotpCode.value = ''
-  clearTotpVisible.value = true
+  clearVerificationVisible.value = true
 }
 
-function cancelClearTotp() {
+function cancelClearVerification() {
   if (clearing.value) return
-  clearTotpVisible.value = false
+  clearTotpCode.value = ''
+  clearVerificationVisible.value = false
 }
 
 async function submitClear() {
-  if (clearTotpCode.value.length !== 6) return
+  if (clearing.value || (!clearWithPasskey.value && !validClearTotpCode.value)) return
   clearing.value = true
   try {
-    const res = await adminAPI.audit.clear(clearTotpCode.value)
-    clearTotpVisible.value = false
+    const proof = clearWithPasskey.value
+      ? await passkeyAPI.assertion('audit-clear')
+      : clearTotpCode.value
+    const res = await adminAPI.audit.clear(proof)
+    clearVerificationVisible.value = false
+    clearTotpCode.value = ''
     appStore.showSuccess(t('admin.audit.clearConfirm.success', { count: res.deleted }))
     search()
-  } catch (err: any) {
-    appStore.showError(err?.message || t('admin.audit.clearConfirm.failed'))
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'NotAllowedError') return
+    const key = stepUpFailureKey(error)
+    const message = (error as { message?: string } | undefined)?.message
+    appStore.showError(key ? t(key) : message || t('admin.audit.clearConfirm.failed'))
     clearTotpCode.value = ''
   } finally {
     clearing.value = false
