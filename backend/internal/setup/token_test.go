@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -93,7 +94,9 @@ func TestEnsureSetupTokenWritesOwnerOnlyFile(t *testing.T) {
 
 	info, err := os.Stat(GetSetupTokenPath())
 	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	if runtime.GOOS != "windows" {
+		require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
 
 	content, err := os.ReadFile(GetSetupTokenPath())
 	require.NoError(t, err)

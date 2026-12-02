@@ -160,6 +160,10 @@ func (r *laneTestRepo) ReleaseBatchImageBalance(context.Context, *BatchImageBala
 	return &BatchImageBalanceHoldResult{Applied: true}, nil
 }
 
+func (r *laneTestRepo) RecordFailure(context.Context, *UsageBillingCommand, error) error {
+	return nil
+}
+
 func (r *laneTestRepo) block(requestID string) chan struct{} {
 	ch := make(chan struct{})
 	r.mu.Lock()
