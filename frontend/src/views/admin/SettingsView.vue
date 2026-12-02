@@ -1582,32 +1582,6 @@
                 </p>
               </div>
 
-              <!-- TOTP 2FA -->
-              <div
-                v-if="!totpRetirementEnabled"
-                class="flex items-center justify-between border-t border-gray-100 pt-4 dark:border-dark-700"
-              >
-                <div>
-                  <label class="font-medium text-gray-900 dark:text-white">{{
-                    t("admin.settings.registration.totp")
-                  }}</label>
-                  <p class="text-sm text-gray-500 dark:text-gray-400">
-                    {{ t("admin.settings.registration.totpHint") }}
-                  </p>
-                  <!-- Warning when encryption key not configured -->
-                  <p
-                    v-if="!form.totp_encryption_key_configured"
-                    class="mt-2 text-sm text-amber-600 dark:text-amber-400"
-                  >
-                    {{ t("admin.settings.registration.totpKeyNotConfigured") }}
-                  </p>
-                </div>
-                <Toggle
-                  v-model="form.totp_enabled"
-                  :disabled="!form.totp_encryption_key_configured"
-                />
-              </div>
-
               <!-- Passkey sign-in -->
               <div
                 class="border-t border-gray-100 pt-4 dark:border-dark-700"
@@ -1619,13 +1593,13 @@
                       t("admin.settings.security.passkey")
                     }}</label>
                     <p class="text-sm text-gray-500 dark:text-gray-400">
-                      {{ t(totpRetirementEnabled ? "admin.settings.security.passkeyRetirementHint" : "admin.settings.security.passkeyHint") }}
+                      {{ t(passkeySettingsLocked ? "admin.settings.security.passkeyLockedHint" : "admin.settings.security.passkeyHint") }}
                     </p>
                   </div>
                   <Toggle
-                    :model-value="totpRetirementEnabled || form.passkey_enabled"
+                    :model-value="passkeySettingsLocked || form.passkey_enabled"
                     data-testid="passkey-toggle"
-                    :disabled="!form.passkey_configured || totpRetirementEnabled"
+                    :disabled="!form.passkey_configured || passkeySettingsLocked"
                     @update:model-value="form.passkey_enabled = $event"
                   />
                 </div>
@@ -1668,7 +1642,7 @@
                 </div>
               </div>
 
-              <!-- 敏感操作 step-up 2FA -->
+              <!-- 敏感操作身份复核 -->
               <div
                 class="flex items-center justify-between border-t border-gray-100 pt-4 dark:border-dark-700"
               >
@@ -1677,7 +1651,7 @@
                     t("admin.settings.security.stepUp")
                   }}</label>
                   <p class="text-sm text-gray-500 dark:text-gray-400">
-                    {{ t(totpRetirementEnabled ? "admin.settings.security.stepUpPasskeyHint" : "admin.settings.security.stepUpHint") }}
+                    {{ t("admin.settings.security.stepUpHint") }}
                   </p>
                 </div>
                 <Toggle v-model="form.step_up_enabled" />
@@ -8933,8 +8907,8 @@
         @confirm="handleAffiliateConfirm"
         @cancel="cancelAffiliateConfirm"
       />
-      <!-- 关闭 step-up 开关等敏感保存操作触发的 TOTP 二次验证 -->
-      <TotpStepUpDialog :controller="settingsStepUp" />
+      <!-- 关闭 step-up 开关等敏感保存操作触发的身份复核 -->
+      <StepUpDialog :controller="settingsStepUp" />
     </div>
   </AppLayout>
 </template>
@@ -9015,7 +8989,7 @@ import {
   stepUpFailureKey,
 } from "@/composables/useStepUp";
 import AdminAccessKeysSettings from "@/components/admin/settings/AdminAccessKeysSettings.vue";
-import TotpStepUpDialog from "@/components/auth/TotpStepUpDialog.vue";
+import StepUpDialog from "@/components/auth/StepUpDialog.vue";
 import { affiliatesAPI, type AffiliateAdminEntry, type SimpleUser as AffiliateSimpleUser } from "@/api/admin/affiliates";
 import { extractApiErrorMessage, extractI18nErrorMessage } from "@/utils/apiError";
 import { formatBalanceRechargeMultiplier } from "@/utils/rechargeBonus";
@@ -9037,10 +9011,10 @@ import {
 
 const { t, locale } = useI18n();
 const appStore = useAppStore();
-const totpRetirementEnabled = computed(
-  () => appStore.cachedPublicSettings?.totp_retirement_enabled === true,
+const passkeySettingsLocked = computed(
+  () => appStore.cachedPublicSettings?.passkey_settings_locked === true,
 );
-// 关闭 step-up 开关是敏感操作：后端返回 STEP_UP_REQUIRED 时弹 TOTP 码重试
+// 关闭 step-up 开关是敏感操作：后端返回 STEP_UP_REQUIRED 时复核账户后重试
 const settingsStepUp = useStepUp();
 const adminSettingsStore = useAdminSettingsStore();
 const isZhLocale = computed(() => locale.value.startsWith("zh"));
@@ -9752,8 +9726,6 @@ const form = reactive<SettingsForm>({
   promo_code_enabled: true,
   invitation_code_enabled: false,
   password_reset_enabled: false,
-  totp_enabled: false,
-  totp_encryption_key_configured: false,
   passkey_enabled: false,
   passkey_configured: false,
   passkey_rp_id: "",
@@ -11458,8 +11430,7 @@ async function saveSettings() {
       promo_code_enabled: form.promo_code_enabled,
       invitation_code_enabled: form.invitation_code_enabled,
       password_reset_enabled: form.password_reset_enabled,
-      totp_enabled: form.totp_enabled,
-      passkey_enabled: totpRetirementEnabled.value || form.passkey_enabled,
+      passkey_enabled: passkeySettingsLocked.value || form.passkey_enabled,
       session_binding_enabled: form.session_binding_enabled,
       step_up_enabled: form.step_up_enabled,
       // 清空数字框时 v-model.number 会得到空串，后端 int 字段解析空串会 400 拒绝整次保存；
@@ -11908,19 +11879,6 @@ async function saveSettings() {
       appStore.showError(
         t(stepUpFailureKey(error) ?? "stepUp.verifyFailed"),
       );
-      return;
-    }
-    // 开启 step-up 开关但本人未启用 2FA：给出可操作的专用提示
-    if (
-      (error as { reason?: string })?.reason === "STEP_UP_ENABLE_REQUIRES_TOTP"
-    ) {
-      appStore.showError(t("admin.settings.security.stepUpEnableRequiresTotp"));
-      return;
-    }
-    if (
-      (error as { reason?: string })?.reason === "STEP_UP_ENABLE_REQUIRES_PASSKEY"
-    ) {
-      appStore.showError(t("admin.settings.security.stepUpEnableRequiresPasskey"));
       return;
     }
     appStore.showError(

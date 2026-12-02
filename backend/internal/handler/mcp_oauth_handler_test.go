@@ -61,7 +61,7 @@ func (r *handlerMCPSettings) GetValue(_ context.Context, key string) (string, er
 }
 
 type handlerMCPCache struct {
-	service.TotpCache
+	service.StepUpCache
 	granted bool
 	err     error
 	calls   int
@@ -69,7 +69,11 @@ type handlerMCPCache struct {
 	session string
 }
 
-func (r *handlerMCPCache) HasStepUpGrant(_ context.Context, id int64, session string) (bool, error) {
+func (r *handlerMCPCache) HasPasskeyStepUpGrant(context.Context, int64, string) (bool, error) {
+	return false, nil
+}
+
+func (r *handlerMCPCache) HasPasswordGrant(_ context.Context, id int64, session string) (bool, error) {
 	r.calls++
 	r.userID, r.session = id, session
 	return r.granted, r.err
@@ -79,15 +83,15 @@ func newHandlerMCPFixture(t *testing.T) (*MCPOAuthHandler, *handlerMCPRepo, *han
 	cfg := &config.Config{MCP: config.MCPConfig{PublicURL: handlerMCPResource}}
 	cfg.Server.FrontendURL = "https://platform.example.com"
 	repo := &handlerMCPRepo{}
-	users := &handlerMCPUsers{user: &service.User{ID: 7, Role: service.RoleAdmin, Status: service.StatusActive, TotpEnabled: true}}
+	users := &handlerMCPUsers{user: &service.User{ID: 7, Role: service.RoleAdmin, Status: service.StatusActive}}
 	settings := service.NewSettingService(&handlerMCPSettings{values: map[string]string{service.SettingKeyStepUpEnabled: "true"}}, cfg)
 	cache := &handlerMCPCache{}
-	totp := service.NewTotpService(users, nil, cache, settings, nil, nil)
+	stepUp := service.NewStepUpService(users, cache, nil)
 	oauth := service.NewMCPOAuthService(repo, users)
 	client, err := oauth.Register(context.Background(), service.MCPOAuthRegisterInput{ClientName: "Example assistant", RedirectURIs: []string{"https://client.example.com/callback?workspace=one"}})
 	require.NoError(t, err)
 	repo.clientID, repo.reads = client.ClientID, 0
-	return NewMCPOAuthHandler(oauth, totp, service.NewUserService(users, nil, nil, nil), settings, cfg), repo, users, cache
+	return NewMCPOAuthHandler(oauth, stepUp, service.NewUserService(users, nil, nil, nil), settings, cfg), repo, users, cache
 }
 func handlerMCPContext(t *testing.T, method, target, body, contentType string) (*gin.Context, *httptest.ResponseRecorder) {
 	t.Helper()
@@ -364,21 +368,19 @@ func TestMCPOAuthHandlerPreviewFrontendContract(t *testing.T) {
 func TestMCPOAuthHandlerAdminDecisionGatesBeforePersistence(t *testing.T) {
 	for _, tt := range []struct {
 		name, role, authMethod, marker string
-		totp, granted                  bool
+		granted                        bool
 		cacheErr                       error
 		status                         int
 	}{
-		{name: "non-admin", role: service.RoleUser, totp: true, granted: true, status: 403, marker: "Only administrators"},
-		{name: "missing role", totp: true, granted: true, status: 403, marker: "Only administrators"},
-		{name: "TOTP disabled", role: service.RoleAdmin, status: 403, marker: "STEP_UP_TOTP_NOT_ENABLED"},
-		{name: "no recent grant", role: service.RoleAdmin, totp: true, status: 403, marker: "STEP_UP_REQUIRED"},
-		{name: "step-up unavailable", role: service.RoleAdmin, totp: true, cacheErr: errors.New("cache unavailable"), status: 503, marker: "STEP_UP_UNAVAILABLE"},
-		{name: "admin API key", role: service.RoleAdmin, authMethod: service.AuditAuthMethodAdminAPIKey, totp: true, granted: true, status: 403, marker: "STEP_UP_ADMIN_API_KEY_FORBIDDEN"},
-		{name: "MCP credential", role: service.RoleAdmin, authMethod: service.AuditAuthMethodMCPOAuth, totp: true, granted: true, status: 403, marker: "STEP_UP_MCP_OAUTH_FORBIDDEN"},
+		{name: "non-admin", role: service.RoleUser, granted: true, status: 403, marker: "Only administrators"},
+		{name: "missing role", granted: true, status: 403, marker: "Only administrators"},
+		{name: "no recent grant", role: service.RoleAdmin, status: 403, marker: "STEP_UP_REQUIRED"},
+		{name: "step-up unavailable", role: service.RoleAdmin, cacheErr: errors.New("cache unavailable"), status: 503, marker: "STEP_UP_UNAVAILABLE"},
+		{name: "admin API key", role: service.RoleAdmin, authMethod: service.AuditAuthMethodAdminAPIKey, granted: true, status: 403, marker: "STEP_UP_ADMIN_API_KEY_FORBIDDEN"},
+		{name: "MCP credential", role: service.RoleAdmin, authMethod: service.AuditAuthMethodMCPOAuth, granted: true, status: 403, marker: "STEP_UP_MCP_OAUTH_FORBIDDEN"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			h, repo, users, cache := newHandlerMCPFixture(t)
-			users.user.TotpEnabled = tt.totp
+			h, repo, _, cache := newHandlerMCPFixture(t)
 			cache.granted, cache.err = tt.granted, tt.cacheErr
 			input := service.MCPOAuthConsentInput{Authorization: handlerMCPAuthorization(repo.clientID), Approved: true, Scope: service.MCPScopeAdmin}
 			c, rec := handlerMCPContext(t, http.MethodPost, "/user/mcp/authorize", handlerMCPBody(t, input), "application/json")
@@ -398,21 +400,19 @@ func TestMCPOAuthHandlerAdminWriteAlwaysRequiresStepUp(t *testing.T) {
 	for _, tt := range []struct {
 		name           string
 		readOnly       *bool
-		totp, granted  bool
+		granted        bool
 		status, writes int
 		marker         string
 	}{
-		{name: "write without TOTP", readOnly: boolPtr(false), status: 403, marker: "STEP_UP_TOTP_NOT_ENABLED"},
-		{name: "write without recent verification", readOnly: boolPtr(false), totp: true, status: 403, marker: "STEP_UP_REQUIRED"},
-		{name: "verified write", readOnly: boolPtr(false), totp: true, granted: true, status: 200, writes: 1},
+		{name: "write without recent verification", readOnly: boolPtr(false), status: 403, marker: "STEP_UP_REQUIRED"},
+		{name: "verified write", readOnly: boolPtr(false), granted: true, status: 200, writes: 1},
 		{name: "read-only follows the switch", readOnly: boolPtr(true), status: 200, writes: 1},
 		{name: "default read-only follows the switch", status: 200, writes: 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			h, repo, users, cache := newHandlerMCPFixture(t)
+			h, repo, _, cache := newHandlerMCPFixture(t)
 			// Global step-up is disabled; write grants still need verification.
 			h.settings = service.NewSettingService(&handlerMCPSettings{values: map[string]string{service.SettingKeyStepUpEnabled: "false"}}, h.cfg)
-			users.user.TotpEnabled = tt.totp
 			cache.granted = tt.granted
 			input := service.MCPOAuthConsentInput{Authorization: handlerMCPAuthorization(repo.clientID), Approved: true, Scope: service.MCPScopeAdmin, ReadOnly: tt.readOnly}
 			c, rec := handlerMCPContext(t, http.MethodPost, "/user/mcp/authorize", handlerMCPBody(t, input), "application/json")

@@ -82,7 +82,7 @@ function mountBackupView() {
   const wrapper = mount(BackupView, {
     global: {
       stubs: {
-        TotpStepUpDialog: true,
+        StepUpDialog: true,
       },
     },
   })

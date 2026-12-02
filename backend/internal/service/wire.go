@@ -1043,7 +1043,7 @@ var ProviderSet = wire.NewSet(
 	NewGrokQuotaFetcher,
 	NewUserAttributeService,
 	NewUsageCache,
-	ProvideTotpService,
+	NewStepUpService,
 	NewErrorPassthroughService,
 	NewTLSFingerprintProfileService,
 	ProvidePluginManager,

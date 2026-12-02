@@ -16,7 +16,7 @@ interface CeremonyOptionsResponse {
   }
 }
 
-export type PasskeyAssertionPurpose = 'step-up' | 'audit-clear' | 'totp-migration'
+export type PasskeyAssertionPurpose = 'step-up' | 'audit-clear'
 
 export interface PasskeyAssertion {
   session_token: string
@@ -149,10 +149,6 @@ async function stepUp(): Promise<{ verified: boolean; expires_in: number }> {
   return data
 }
 
-async function migrateTotp(totpCode: string): Promise<void> {
-  const proof = await assertion('totp-migration')
-  await apiClient.post('/user/passkeys/migration/finish', { ...proof, totp_code: totpCode })
-}
 
 async function registerCredential(
   path: string, name: string, verification: Record<string, unknown>
@@ -182,9 +178,6 @@ function register(name: string, password: string): Promise<PasskeyCredentialSumm
   return registerCredential('/user/passkeys/register', name, { password })
 }
 
-function registerForMigration(name: string, totpCode: string): Promise<PasskeyCredentialSummary> {
-  return registerCredential('/user/passkeys/migration/register', name, { totp_code: totpCode })
-}
 
 async function list(): Promise<PasskeyCredentialSummary[]> {
   const { data } = await apiClient.get<PasskeyCredentialSummary[]>('/user/passkeys')
@@ -203,10 +196,8 @@ export const passkeyAPI = {
   isSupported: () => Boolean(window.PublicKeyCredential && navigator.credentials),
   login,
   register,
-  registerForMigration,
   assertion,
   stepUp,
-  migrateTotp,
   list,
   rename,
   remove

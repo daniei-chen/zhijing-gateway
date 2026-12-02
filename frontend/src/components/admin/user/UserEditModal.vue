@@ -78,8 +78,8 @@
     </template>
   </BaseDialog>
 
-  <!-- 角色提升为管理员时后端要求 step-up 2FA，弹出 TOTP 验证后自动重试 -->
-  <TotpStepUpDialog :controller="stepUp" />
+  <!-- 角色提升为管理员时后端要求 身份复核，验证当前账户后自动重试 -->
+  <StepUpDialog :controller="stepUp" />
 </template>
 
 <script setup lang="ts">
@@ -94,7 +94,7 @@ import Select from '@/components/common/Select.vue'
 import UserAttributeForm from '@/components/user/UserAttributeForm.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useStepUp, isStepUpBlocked, isStepUpCancelled, stepUpFailureKey } from '@/composables/useStepUp'
-import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
+import StepUpDialog from '@/components/auth/StepUpDialog.vue'
 
 const props = defineProps<{ show: boolean, user: AdminUser | null }>()
 const emit = defineEmits(['close', 'success'])

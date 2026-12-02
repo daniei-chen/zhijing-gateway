@@ -28,9 +28,9 @@ type systemUpdateGateProbe struct {
 }
 
 type systemUpdateGateOptions struct {
-	policy      AdminSystemUpdatePolicy
-	granted     bool
-	totpEnabled bool
+	policy         AdminSystemUpdatePolicy
+	granted        bool
+	withoutSession bool
 }
 
 func newSystemUpdateGateRouter(t *testing.T, opts systemUpdateGateOptions) (*gin.Engine, *systemUpdateGateProbe) {
@@ -40,7 +40,9 @@ func newSystemUpdateGateRouter(t *testing.T, opts systemUpdateGateOptions) (*gin
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		c.Set(string(ContextKeyUser), AuthSubject{UserID: 7})
-		c.Set(ContextKeySessionID, "session-7")
+		if !opts.withoutSession {
+			c.Set(ContextKeySessionID, "session-7")
+		}
 		c.Next()
 		if value, ok := c.Get(auditCtxKeyExtra); ok {
 			if extra, ok := value.(map[string]any); ok {
@@ -53,7 +55,7 @@ func newSystemUpdateGateRouter(t *testing.T, opts systemUpdateGateOptions) (*gin
 		ip.CompileIPRules(opts.policy.AllowCIDRs),
 		ip.CompileIPRules(opts.policy.TrustedProxies),
 		stubStepUpGrantChecker{granted: opts.granted},
-		stubStepUpUserReader{user: &service.User{TotpEnabled: opts.totpEnabled}},
+		stubStepUpUserReader{user: &service.User{ID: 7}},
 	)
 	router.POST("/api/v1/admin/system/update", gate, func(c *gin.Context) {
 		probe.called = true
@@ -76,9 +78,8 @@ func postSystemUpdate(router *gin.Engine, remoteAddr string, headers map[string]
 // 默认配置（enabled=false）下，非回环对端必须被拒绝且不进入 handler。
 func TestAdminSystemUpdateGateDefaultPolicyRejectsNonLoopbackPeer(t *testing.T) {
 	router, probe := newSystemUpdateGateRouter(t, systemUpdateGateOptions{
-		policy:      defaultAdminSystemUpdatePolicy(),
-		granted:     true,
-		totpEnabled: true,
+		policy:  defaultAdminSystemUpdatePolicy(),
+		granted: true,
 	})
 
 	rec := postSystemUpdate(router, "203.0.113.9:41234", nil)
@@ -91,9 +92,8 @@ func TestAdminSystemUpdateGateDefaultPolicyRejectsNonLoopbackPeer(t *testing.T) 
 // 默认配置下即使对端是回环也必须拒绝：enabled=false 是独立的一道闸。
 func TestAdminSystemUpdateGateDefaultPolicyRejectsLoopbackPeer(t *testing.T) {
 	router, probe := newSystemUpdateGateRouter(t, systemUpdateGateOptions{
-		policy:      defaultAdminSystemUpdatePolicy(),
-		granted:     true,
-		totpEnabled: true,
+		policy:  defaultAdminSystemUpdatePolicy(),
+		granted: true,
 	})
 
 	rec := postSystemUpdate(router, "127.0.0.1:41234", nil)
@@ -108,9 +108,8 @@ func TestAdminSystemUpdateGateRequiresStepUpEvenWhenCIDRMatches(t *testing.T) {
 	policy := defaultAdminSystemUpdatePolicy()
 	policy.Enabled = true
 	router, probe := newSystemUpdateGateRouter(t, systemUpdateGateOptions{
-		policy:      policy,
-		granted:     false,
-		totpEnabled: true,
+		policy:  policy,
+		granted: false,
 	})
 
 	rec := postSystemUpdate(router, "127.0.0.1:41234", nil)
@@ -125,9 +124,8 @@ func TestAdminSystemUpdateGateAllowsWhenCIDRMatchesAndStepUpGranted(t *testing.T
 	policy := defaultAdminSystemUpdatePolicy()
 	policy.Enabled = true
 	router, probe := newSystemUpdateGateRouter(t, systemUpdateGateOptions{
-		policy:      policy,
-		granted:     true,
-		totpEnabled: true,
+		policy:  policy,
+		granted: true,
 	})
 
 	rec := postSystemUpdate(router, "127.0.0.1:41234", nil)
@@ -141,9 +139,8 @@ func TestAdminSystemUpdateGateIgnoresForwardedHeadersFromUntrustedPeer(t *testin
 	policy := defaultAdminSystemUpdatePolicy()
 	policy.Enabled = true
 	router, probe := newSystemUpdateGateRouter(t, systemUpdateGateOptions{
-		policy:      policy,
-		granted:     true,
-		totpEnabled: true,
+		policy:  policy,
+		granted: true,
 	})
 
 	rec := postSystemUpdate(router, "198.51.100.7:41234", map[string]string{
@@ -171,9 +168,8 @@ func TestAdminSystemUpdateGateResolvesTrustedProxyChain(t *testing.T) {
 		TrustedProxies: []string{"127.0.0.1/32"},
 	}
 	router, probe := newSystemUpdateGateRouter(t, systemUpdateGateOptions{
-		policy:      policy,
-		granted:     true,
-		totpEnabled: true,
+		policy:  policy,
+		granted: true,
 	})
 
 	rec := postSystemUpdate(router, "127.0.0.1:41234", map[string]string{
@@ -194,9 +190,8 @@ func TestAdminSystemUpdateGateRejectsUntrustedClientBehindTrustedProxy(t *testin
 		TrustedProxies: []string{"127.0.0.1/32"},
 	}
 	router, probe := newSystemUpdateGateRouter(t, systemUpdateGateOptions{
-		policy:      policy,
-		granted:     true,
-		totpEnabled: true,
+		policy:  policy,
+		granted: true,
 	})
 
 	rec := postSystemUpdate(router, "127.0.0.1:41234", map[string]string{
@@ -216,9 +211,8 @@ func TestAdminSystemUpdateGateRejectsSpoofedRepeatedXFFFields(t *testing.T) {
 		TrustedProxies: []string{"127.0.0.1/32"},
 	}
 	router, probe := newSystemUpdateGateRouter(t, systemUpdateGateOptions{
-		policy:      policy,
-		granted:     true,
-		totpEnabled: true,
+		policy:  policy,
+		granted: true,
 	})
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/system/update", nil)
@@ -242,9 +236,8 @@ func TestAdminSystemUpdateGateRejectsMalformedForwardedChain(t *testing.T) {
 		TrustedProxies: []string{"127.0.0.1/32"},
 	}
 	router, probe := newSystemUpdateGateRouter(t, systemUpdateGateOptions{
-		policy:      policy,
-		granted:     true,
-		totpEnabled: true,
+		policy:  policy,
+		granted: true,
 	})
 
 	rec := postSystemUpdate(router, "127.0.0.1:41234", map[string]string{
@@ -265,9 +258,8 @@ func TestAdminSystemUpdateGateIgnoresXRealIPWhenXFFPresent(t *testing.T) {
 		TrustedProxies: []string{"127.0.0.1/32"},
 	}
 	router, probe := newSystemUpdateGateRouter(t, systemUpdateGateOptions{
-		policy:      policy,
-		granted:     true,
-		totpEnabled: true,
+		policy:  policy,
+		granted: true,
 	})
 
 	rec := postSystemUpdate(router, "127.0.0.1:41234", map[string]string{
@@ -279,20 +271,20 @@ func TestAdminSystemUpdateGateIgnoresXRealIPWhenXFFPresent(t *testing.T) {
 	require.False(t, probe.called)
 }
 
-// 未启用 TOTP 的账号无法完成 step-up，硬门必须拒绝而不是放行。
-func TestAdminSystemUpdateGateRequiresTotpEnrollment(t *testing.T) {
+// 没有浏览器会话的请求不能复用已验证会话的授权。
+func TestAdminSystemUpdateGateRequiresBrowserSession(t *testing.T) {
 	policy := defaultAdminSystemUpdatePolicy()
 	policy.Enabled = true
 	router, probe := newSystemUpdateGateRouter(t, systemUpdateGateOptions{
-		policy:      policy,
-		granted:     true,
-		totpEnabled: false,
+		policy:         policy,
+		granted:        true,
+		withoutSession: true,
 	})
 
 	rec := postSystemUpdate(router, "127.0.0.1:41234", nil)
 
 	require.Equal(t, http.StatusForbidden, rec.Code)
-	require.Contains(t, rec.Body.String(), "STEP_UP_TOTP_NOT_ENABLED")
+	require.Contains(t, rec.Body.String(), "STEP_UP_SESSION_REQUIRED")
 	require.False(t, probe.called)
 }
 
@@ -313,7 +305,7 @@ func TestAdminSystemUpdateGateRejectsMachineCredentials(t *testing.T) {
 		ip.CompileIPRules(policy.AllowCIDRs),
 		nil,
 		stubStepUpGrantChecker{granted: true},
-		stubStepUpUserReader{user: &service.User{TotpEnabled: true}},
+		stubStepUpUserReader{user: &service.User{ID: 7}},
 	)
 	router.POST("/api/v1/admin/system/update", gate, func(c *gin.Context) {
 		probe.called = true
@@ -334,9 +326,8 @@ func TestAdminSystemUpdateGateAuditsEveryAttempt(t *testing.T) {
 
 	t.Run("disabled", func(t *testing.T) {
 		router, probe := newSystemUpdateGateRouter(t, systemUpdateGateOptions{
-			policy:      defaultAdminSystemUpdatePolicy(),
-			granted:     true,
-			totpEnabled: true,
+			policy:  defaultAdminSystemUpdatePolicy(),
+			granted: true,
 		})
 		postSystemUpdate(router, "127.0.0.1:41234", nil)
 
@@ -347,9 +338,8 @@ func TestAdminSystemUpdateGateAuditsEveryAttempt(t *testing.T) {
 
 	t.Run("step up missing", func(t *testing.T) {
 		router, probe := newSystemUpdateGateRouter(t, systemUpdateGateOptions{
-			policy:      policy,
-			granted:     false,
-			totpEnabled: true,
+			policy:  policy,
+			granted: false,
 		})
 		postSystemUpdate(router, "127.0.0.1:41234", nil)
 
@@ -359,9 +349,8 @@ func TestAdminSystemUpdateGateAuditsEveryAttempt(t *testing.T) {
 
 	t.Run("allowed", func(t *testing.T) {
 		router, probe := newSystemUpdateGateRouter(t, systemUpdateGateOptions{
-			policy:      policy,
-			granted:     true,
-			totpEnabled: true,
+			policy:  policy,
+			granted: true,
 		})
 		postSystemUpdate(router, "127.0.0.1:41234", nil)
 

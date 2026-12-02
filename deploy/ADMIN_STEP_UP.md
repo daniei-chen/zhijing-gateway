@@ -187,13 +187,11 @@
 ### `/system/update` 与 `/audit-logs/clear` 为什么不在此表
 
 `/system/update` 走 #27 的三重硬门（enabled + 对端 CIDR + 强制 step-up，不读全局开关）。
-`/audit-logs/clear` 对每次清空单独验证身份。迁移模式关闭时验证 TOTP，开启时验证一次性的
-`audit-clear` 通行密钥挑战。普通管理操作的 step-up 授权不能用于清空审计日志。
+`/audit-logs/clear` 对每次清空单独验证身份。接受当前密码或一次性的 `audit-clear` 通行密钥挑战。普通管理操作的 step-up 授权不能用于清空审计日志。
 
 ### 为什么 `PUT /admin/settings` 不拦
 
-新部署需要进入总面板设置验证方式。该端点保留现有的条件验证，关闭 step-up 开关本身仍需通过
-`EnforceStepUpAlways`。开启开关前，操作人需已注册当前部署使用的验证方式。
+新部署需要进入总面板设置验证方式。该端点保留现有的条件验证，修改 step-up 开关时需通过 `EnforceStepUpAlways`。
 
 代价是它能改 SMTP、支付、风控、审计开关。因此**每次设置写入都会在审计里留下
 `settings_write_without_step_up` 标记**（无 step-up 授权时才写），事后可区分「sudo 窗口内改设置」
@@ -203,13 +201,8 @@
 
 ### 1. 管理员切换验证方式
 
-未开启 `webauthn.totp_retirement_enabled` 时，管理员需要已绑定 TOTP，并用当前会话完成 step-up。
-未绑定会收到 `STEP_UP_TOTP_NOT_ENABLED`。
+用当前密码或通行密钥完成复核。已配置为通行密钥登录的账户以通行密钥复核。授权绑定当前浏览器会话，有效期 15 分钟。收到 `STEP_UP_SESSION_REQUIRED` 时，重新登录后再发起操作。
 
-开启 `webauthn.totp_retirement_enabled` 后，管理操作要求操作人使用通行密钥验证。启用前先用部署的实际
-HTTPS 地址测试 WebAuthn，并确认每个需要敏感权限的管理员都能使用通行密钥。无可用密钥会收到
-`STEP_UP_PASSKEY_NOT_ENROLLED`。缺少会话 ID 时会收到 `STEP_UP_SESSION_REQUIRED`，需重新登录。
-迁移模式的授权与旧的 TOTP 授权独立，通行密钥验证后的授权最多保留 15 分钟，仅当前浏览器会话可用。
 
 ### 2. 管理员自动化脚本
 
@@ -229,14 +222,13 @@ MCP 管理工具复用同一套管理路由，`auth_method=mcp_oauth` 属机器�
 
 ### 4. 前端
 
-收到 `STEP_UP_REQUIRED` 时，全局对话框会使用部署当前的验证方式。成功后客户端重试一次原操作。
+收到 `STEP_UP_REQUIRED` 时，全局对话框会提供当前账户可用的验证方式。成功后客户端重试一次原操作。
 管理员也可通过个人资料添加通行密钥。
 
 ### 5. 审计
 
 每次判定都写 `forced_step_up_result`（allowed/denied）与 `forced_step_up_reason`
-（`STEP_UP_REQUIRED`、`STEP_UP_TOTP_NOT_ENABLED`、`STEP_UP_PASSKEY_NOT_ENROLLED`、
-`STEP_UP_SESSION_REQUIRED`、`STEP_UP_ADMIN_API_KEY_FORBIDDEN`、`STEP_UP_MCP_OAUTH_FORBIDDEN` 或
+（`STEP_UP_REQUIRED`、`STEP_UP_SESSION_REQUIRED`、`STEP_UP_ADMIN_API_KEY_FORBIDDEN`、`STEP_UP_MCP_OAUTH_FORBIDDEN` 或
 `STEP_UP_UNAVAILABLE` 等），拒绝同时写一行 warn 进程日志。
 变更类请求本来就会入审计（403 也入），这里补的是**为什么**被拒。
 

@@ -198,55 +198,5 @@ describe('passkey api', () => {
     })
   })
 
-  it('registers a replacement passkey using the old code without a login password', async () => {
-    post.mockResolvedValueOnce({
-      data: {
-        session_token: 'migration-registration',
-        options: { publicKey: { challenge: 'AQID', user: { id: 'BAU' } } }
-      }
-    }).mockResolvedValueOnce({ data: { id: 3 } })
-    credentialCreate.mockResolvedValue(new FakeRegistrationCredential())
 
-    await passkeyAPI.registerForMigration('Laptop', '012345')
-
-    expect(post).toHaveBeenNthCalledWith(1, '/user/passkeys/migration/register/begin', {
-      totp_code: '012345'
-    })
-    expect(post).toHaveBeenNthCalledWith(2, '/user/passkeys/migration/register/finish', {
-      session_token: 'migration-registration',
-      name: 'Laptop',
-      credential: expect.objectContaining({ id: 'credential-id' })
-    })
-  })
-
-  it('finishes migration with both the scoped passkey assertion and the current code', async () => {
-    post.mockResolvedValueOnce({
-      data: {
-        session_token: 'migration-assertion',
-        options: {
-          publicKey: {
-            challenge: 'AQID',
-            allowCredentials: [{ id: 'AQID', type: 'public-key' }],
-            userVerification: 'required'
-          }
-        }
-      }
-    }).mockResolvedValueOnce({ data: { success: true } })
-    credentialGet.mockResolvedValue(new FakePublicKeyCredential())
-
-    await passkeyAPI.migrateTotp('123456')
-
-    expect(post).toHaveBeenNthCalledWith(1, '/user/passkeys/assertion/begin', {
-      purpose: 'totp-migration'
-    })
-    expect(credentialGet).toHaveBeenCalledWith({ publicKey: expect.objectContaining({
-      allowCredentials: [{ id: Uint8Array.from([1, 2, 3]).buffer, type: 'public-key' }],
-      userVerification: 'required'
-    }) })
-    expect(post).toHaveBeenNthCalledWith(2, '/user/passkeys/migration/finish', {
-      session_token: 'migration-assertion',
-      credential: expect.objectContaining({ id: 'credential-id' }),
-      totp_code: '123456'
-    })
-  })
 })

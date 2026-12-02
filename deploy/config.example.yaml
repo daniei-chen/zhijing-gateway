@@ -82,8 +82,8 @@ server:
 # 填写浏览器访问使用的完整 Origin。
 webauthn:
   enabled: false
-  # Enable user migration from TOTP to passkeys after verifying the production RP configuration.
-  # 启用后停止新绑验证码 App，并允许已绑定用户逐个迁移。迁移后须保留同一 RP 配置。
+  # Legacy setting used to keep WebAuthn enabled for previously migrated accounts.
+  # 已有通行密钥迁移账户的部署沿用此设置和原 RP 配置。
   totp_retirement_enabled: false
   rp_display_name: "智境网关"
   # Example / 示例: "sub2api.example.com"
@@ -161,13 +161,13 @@ security:
   # release binary and replaces the running service (equivalent to host code
   # execution). Closed by default: after an upgrade the endpoint answers 403 with
   # code ADMIN_SYSTEM_UPDATE_FORBIDDEN until it is enabled here AND the caller
-  # address matches allow_cidrs AND the session completed a TOTP step-up.
+  # address matches allow_cidrs AND the session completed account verification.
   # The step-up requirement is independent of settings.step_up_enabled.
   # See deploy/ADMIN_SYSTEM_UPDATE.md before enabling it.
   # /admin/system/update 的应用层硬门：该端点会下载发布二进制替换正在运行的服务，
   # 等价于主机代码执行。默认关闭——升级后该端点返回 403（code
   # ADMIN_SYSTEM_UPDATE_FORBIDDEN），必须在下面显式开启、调用方地址命中
-  # allow_cidrs、且当前会话完成过 TOTP step-up 才能使用。step-up 要求不受
+  # allow_cidrs、且当前会话完成过身份复核 才能使用。step-up 要求不受
   # settings.step_up_enabled 影响。开启前先读 deploy/ADMIN_SYSTEM_UPDATE.md。
   admin_system_update:
     # 环境变量：SECURITY_ADMIN_SYSTEM_UPDATE_ENABLED
@@ -1022,17 +1022,12 @@ jwt:
   access_token_expire_minutes: 0
 
 # =============================================================================
-# TOTP (2FA) Configuration
-# TOTP 双因素认证配置
+# Stored credential encryption
+# 存储凭据加密配置
 # =============================================================================
 totp:
-  # IMPORTANT: Set a fixed encryption key for TOTP secrets.
-  # 重要：设置固定的 TOTP 加密密钥。
-  # If left empty, a random key will be generated on each startup, causing all
-  # existing TOTP configurations to become invalid (users won't be able to
-  # login with 2FA).
-  # 如果留空，每次启动将生成随机密钥，导致现有的 TOTP 配置失效（用户无法使用
-  # 双因素认证登录）。
+  # The legacy key name is retained for existing backup and credential encryption.
+  # 跨重启和升级使用相同密钥，以便解密既有配置和凭据。
   # Generate with / 生成命令: openssl rand -hex 32
   encryption_key: ""
 

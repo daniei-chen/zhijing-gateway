@@ -621,21 +621,24 @@ func TestAdminStepUpClassificationUsesDeclaredClasses(t *testing.T) {
 
 // stepUpCacheStub 只实现 HasStepUpGrant，其余 TotpCache 方法留给内嵌 nil 接口（本测试不会走到）。
 type stepUpCacheStub struct {
-	service.TotpCache
+	service.StepUpCache
 	granted bool
 }
 
-func (s stepUpCacheStub) HasStepUpGrant(context.Context, int64, string) (bool, error) {
+func (s stepUpCacheStub) HasPasskeyStepUpGrant(context.Context, int64, string) (bool, error) {
+	return false, nil
+}
+
+func (s stepUpCacheStub) HasPasswordGrant(context.Context, int64, string) (bool, error) {
 	return s.granted, nil
 }
 
 type stepUpUserRepoStub struct {
 	service.UserRepository
-	totpEnabled bool
 }
 
 func (s stepUpUserRepoStub) GetByID(context.Context, int64) (*service.User, error) {
-	return &service.User{ID: 9, Role: service.RoleAdmin, Status: service.StatusActive, TotpEnabled: s.totpEnabled}, nil
+	return &service.User{ID: 9, Role: service.RoleAdmin, Status: service.StatusActive}, nil
 }
 
 func (s stepUpUserRepoStub) GetUserAvatar(context.Context, int64) (*service.UserAvatar, error) {
@@ -660,16 +663,17 @@ func newAdminStepUpTestEngine(t *testing.T, granted bool) *gin.Engine {
 	settings := service.NewSettingService(stepUpSettingRepoStub{}, nil)
 	require.False(t, settings.IsStepUpEnabled(context.Background()), "测试前提：全局 step-up 开关必须是关闭的")
 
-	totp := service.NewTotpService(nil, nil, stepUpCacheStub{granted: granted}, settings, nil, nil)
-	users := service.NewUserService(stepUpUserRepoStub{totpEnabled: true}, nil, nil, nil)
+	stepUp := service.NewStepUpService(nil, stepUpCacheStub{granted: granted}, nil)
+	users := service.NewUserService(stepUpUserRepoStub{}, nil, nil, nil)
 
-	soft := middleware.NewStepUpAuthMiddleware(totp, users, settings)
-	forced := middleware.NewForcedStepUpAuthMiddleware(totp, users)
+	soft := middleware.NewStepUpAuthMiddleware(stepUp, users, settings)
+	forced := middleware.NewForcedStepUpAuthMiddleware(stepUp, users)
 
 	adminAuth := middleware.AdminAuthMiddleware(func(c *gin.Context) {
 		c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 9})
 		c.Set(string(middleware.ContextKeyUserRole), service.RoleAdmin)
 		c.Set("auth_method", service.AuditAuthMethodJWT)
+		c.Set(middleware.ContextKeySessionID, "admin-test-session")
 		c.Next()
 	})
 	audit := middleware.AuditLogMiddleware(func(c *gin.Context) { c.Next() })

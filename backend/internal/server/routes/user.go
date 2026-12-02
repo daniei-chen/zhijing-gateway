@@ -22,7 +22,7 @@ func RegisterUserRoutes(
 	authenticated.Use(middleware.BackendModeUserGuard(settingService))
 	// 面板全局按用户限流：防止单个账号高频刷接口打爆数据库
 	authenticated.Use(panelRateLimiter.Global())
-	// 用户管理面变更类操作入审计（含 TOTP 启用/禁用、step-up 验证、密码修改等安全事件）
+	// 用户管理面变更类操作入审计（含账户复核、密码修改等安全事件）
 	authenticated.Use(gin.HandlerFunc(auditLog))
 	{
 		// 用户接口
@@ -56,17 +56,8 @@ func RegisterUserRoutes(
 				notifyEmail.DELETE("", h.User.RemoveNotifyEmail)
 			}
 
-			// TOTP 双因素认证
-			totp := user.Group("/totp")
-			{
-				totp.GET("/status", h.Totp.GetStatus)
-				totp.GET("/verification-method", h.Totp.GetVerificationMethod)
-				totp.POST("/send-code", h.Totp.SendVerifyCode)
-				totp.POST("/setup", h.Totp.InitiateSetup)
-				totp.POST("/enable", h.Totp.Enable)
-				totp.POST("/disable", h.Totp.Disable)
-				// 敏感操作二次验证：授予当前会话一段时间的 step-up 权限
-				totp.POST("/step-up", h.Totp.StepUp)
+			if h.StepUp != nil {
+				user.POST("/step-up/password", h.StepUp.VerifyPassword)
 			}
 
 			passkeys := user.Group("/passkeys")
@@ -76,9 +67,6 @@ func RegisterUserRoutes(
 				passkeys.POST("/register/finish", h.Passkey.FinishRegistration)
 				passkeys.POST("/assertion/begin", h.Passkey.BeginAssertion)
 				passkeys.POST("/step-up/finish", h.Passkey.FinishStepUp)
-				passkeys.POST("/migration/register/begin", h.Passkey.BeginMigrationRegistration)
-				passkeys.POST("/migration/register/finish", h.Passkey.FinishMigrationRegistration)
-				passkeys.POST("/migration/finish", h.Passkey.FinishMigration)
 				passkeys.PATCH("/:id", h.Passkey.Rename)
 				passkeys.DELETE("/:id", h.Passkey.Delete)
 			}

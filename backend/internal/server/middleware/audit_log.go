@@ -131,11 +131,10 @@ var auditSensitiveReads = map[string]string{
 // auditActionOverrides 变更类请求的动作名精确映射（未命中时自动推导）。
 var auditActionOverrides = map[string]string{
 	"POST /api/v1/auth/login":                                 service.AuditActionLogin,
-	"POST /api/v1/auth/login/2fa":                             service.AuditActionLogin2FA,
 	"POST /api/v1/auth/passkey/login/finish":                  service.AuditActionLogin,
 	"POST /api/v1/auth/register":                              service.AuditActionRegister,
 	"POST /api/v1/auth/refresh":                               service.AuditActionTokenRefresh,
-	"POST /api/v1/user/totp/step-up":                          service.AuditActionStepUpVerify,
+	"POST /api/v1/user/step-up/password":                      service.AuditActionStepUpVerify,
 	"POST /api/v1/user/passkeys/step-up/finish":               service.AuditActionStepUpVerify,
 	"POST /api/v1/admin/audit-logs/clear":                     service.AuditActionAuditLogClear,
 	"POST /api/v1/admin/accounts/data":                        "admin.accounts.import",
@@ -161,6 +160,7 @@ var auditBodyOmittedRoutes = map[string]struct{}{
 	"POST /api/v1/user/passkeys/migration/register/begin":       {},
 	"POST /api/v1/user/passkeys/migration/register/finish":      {},
 	"POST /api/v1/user/passkeys/migration/finish":               {},
+	"POST /api/v1/user/step-up/password":                        {},
 	"POST /api/v1/user/passkeys/step-up/finish":                 {},
 	"POST /api/v1/admin/audit-logs/clear":                       {},
 	"POST /api/v1/admin/accounts/import/codex-session":          {},

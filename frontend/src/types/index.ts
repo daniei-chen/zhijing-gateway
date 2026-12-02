@@ -64,6 +64,7 @@ export interface UserProfileSourceContext {
 }
 
 export interface User {
+  passkey_required?: boolean
   id: number
   username: string
   email: string
@@ -227,7 +228,7 @@ export interface PublicSettings {
   tencent_captcha_app_id?: string
   tencent_captcha_region?: string
   passkey_enabled?: boolean
-  totp_retirement_enabled?: boolean
+  passkey_settings_locked?: boolean
   turnstile_site_key: string
   aliyun_captcha_enabled?: boolean
   aliyun_captcha_scene_id?: string
@@ -2474,56 +2475,6 @@ export interface UpdatePromoCodeRequest {
   notes?: string
 }
 
-// ==================== TOTP (2FA) Types ====================
-
-export interface TotpStatus {
-  enabled: boolean
-  enabled_at: number | null  // Unix timestamp in seconds
-  feature_enabled: boolean
-  migration_required?: boolean
-  passkey_required?: boolean
-}
-
-export interface TotpSetupRequest {
-  email_code?: string
-  password?: string
-}
-
-export interface TotpSetupResponse {
-  secret: string
-  qr_code_url: string
-  setup_token: string
-  countdown: number
-}
-
-export interface TotpEnableRequest {
-  totp_code: string
-  setup_token: string
-}
-
-export interface TotpEnableResponse {
-  success: boolean
-}
-
-export interface TotpDisableRequest {
-  email_code?: string
-  password?: string
-}
-
-export interface TotpVerificationMethod {
-  method: 'email' | 'password'
-}
-
-export interface TotpLoginResponse {
-  requires_2fa: boolean
-  temp_token?: string
-  user_email_masked?: string
-}
-
-export interface TotpLogin2FARequest {
-  temp_token: string
-  totp_code: string
-}
 
 // ==================== Scheduled Test Types ====================
 

@@ -4,7 +4,7 @@ import { computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import Toast from '@/components/common/Toast.vue'
 import NavigationProgress from '@/components/common/NavigationProgress.vue'
 import AdminComplianceDialog from '@/components/admin/AdminComplianceDialog.vue'
-import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
+import StepUpDialog from '@/components/auth/StepUpDialog.vue'
 import { globalStepUp } from '@/composables/useStepUp'
 import { resolveRouteDocumentTitle } from '@/router/title'
 import AnnouncementPopup from '@/components/common/AnnouncementPopup.vue'
@@ -169,5 +169,5 @@ onMounted(async () => {
   <Toast />
   <AnnouncementPopup />
   <AdminComplianceDialog />
-  <TotpStepUpDialog :controller="globalStepUp" />
+  <StepUpDialog :controller="globalStepUp" />
 </template>

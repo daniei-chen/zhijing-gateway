@@ -48,7 +48,7 @@ const mountModal = (concurrency: number) => mount(UserEditModal, {
       Select: true,
       Icon: true,
       UserAttributeForm: true,
-      TotpStepUpDialog: true
+      StepUpDialog: true
     }
   }
 })

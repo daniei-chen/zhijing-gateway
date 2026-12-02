@@ -69,7 +69,7 @@ export async function get(id: number): Promise<AuditLog> {
  * code on deployments that still use the authenticator app.
  */
 export async function clear(proof: PasskeyAssertion | string): Promise<{ deleted: number }> {
-  const payload = typeof proof === 'string' ? { totp_code: proof } : proof
+  const payload = typeof proof === 'string' ? { password: proof } : proof
   const { data } = await apiClient.post('/admin/audit-logs/clear', payload)
   return data
 }

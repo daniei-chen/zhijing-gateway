@@ -15,14 +15,8 @@ import type {
   SendVerifyCodeResponse,
   PublicSettings,
   ActionCaptchaRequestProof,
-  TotpLoginResponse,
-  TotpLogin2FARequest
 } from '@/types'
 
-/**
- * Login response type - can be either full auth or 2FA required
- */
-export type LoginResponse = AuthResponse | TotpLoginResponse
 
 export type OAuthLoginProvider =
   | 'github'
@@ -59,13 +53,6 @@ export async function startOAuthLogin(
     { params: request.params }
   )
   return data
-}
-
-/**
- * Type guard to check if login response requires 2FA
- */
-export function isTotp2FARequired(response: LoginResponse): response is TotpLoginResponse {
-  return 'requires_2fa' in response && response.requires_2fa === true
 }
 
 /**
@@ -126,35 +113,14 @@ export function clearAuthToken(): void {
 /**
  * User login
  * @param credentials - Email and password
- * @returns Authentication response with token and user data, or 2FA required response
- */
-export async function login(credentials: LoginRequest): Promise<LoginResponse> {
-  const { data } = await apiClient.post<LoginResponse>('/auth/login', credentials)
-
-  // Only store token if 2FA is not required
-  if (!isTotp2FARequired(data)) {
-    setAuthToken(data.access_token)
-    if (data.refresh_token) {
-      setRefreshToken(data.refresh_token)
-    }
-    if (data.expires_in) {
-      setTokenExpiresAt(data.expires_in)
-    }
-    localStorage.setItem('auth_user', JSON.stringify(data.user))
-  }
-
-  return data
-}
-
-/**
- * Complete login with 2FA code
- * @param request - Temp token and TOTP code
  * @returns Authentication response with token and user data
  */
-export async function login2FA(request: TotpLogin2FARequest): Promise<AuthResponse> {
-  const { data } = await apiClient.post<AuthResponse>('/auth/login/2fa', request)
+export async function login(credentials: LoginRequest): Promise<AuthResponse> {
+  const { data } = await apiClient.post<AuthResponse>('/auth/login', credentials)
 
-  // Store token and user data
+  if (!data.access_token || !data.user) {
+    throw new Error('The sign-in response is incomplete. Try signing in again.')
+  }
   setAuthToken(data.access_token)
   if (data.refresh_token) {
     setRefreshToken(data.refresh_token)
@@ -164,6 +130,13 @@ export async function login2FA(request: TotpLogin2FARequest): Promise<AuthRespon
   }
   localStorage.setItem('auth_user', JSON.stringify(data.user))
 
+  return data
+}
+
+export async function verifyStepUpPassword(password: string): Promise<{ verified: boolean; expires_in: number }> {
+  const { data } = await apiClient.post<{ verified: boolean; expires_in: number }>(
+    '/user/step-up/password', { password }
+  )
   return data
 }
 
@@ -230,9 +203,6 @@ export interface PendingOAuthBindLoginResponse extends Partial<OAuthTokenRespons
   auth_result?: string
   redirect?: string
   error?: string
-  requires_2fa?: boolean
-  temp_token?: string
-  user_email_masked?: string
   adoption_required?: boolean
   suggested_display_name?: string
   suggested_avatar_url?: string
@@ -680,8 +650,6 @@ export async function exchangePendingOAuthCompletion(
 
 export const authAPI = {
   login,
-  login2FA,
-  isTotp2FARequired,
   register,
   getCurrentUser,
   logout,

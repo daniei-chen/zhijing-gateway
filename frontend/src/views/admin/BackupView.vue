@@ -410,7 +410,7 @@
         </div>
       </transition>
     </teleport>
-    <TotpStepUpDialog :controller="backupStepUp" />
+    <StepUpDialog :controller="backupStepUp" />
 </template>
 
 <script setup lang="ts">
@@ -427,14 +427,14 @@ import type {
   ImageStorageConfig,
 } from '@/api/admin/backup'
 import { useStepUp, isStepUpBlocked, isStepUpCancelled, stepUpFailureKey } from '@/composables/useStepUp'
-import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
+import StepUpDialog from '@/components/auth/StepUpDialog.vue'
 import BackupArchiveSettings from '@/components/admin/BackupArchiveSettings.vue'
 
 const { t } = useI18n()
 const appStore = useAppStore()
 const backupStepUp = useStepUp()
 
-// 敏感操作被 2FA 门控拦截时的统一提示。
+// 敏感操作被 复核门控拦截时的统一提示。
 function reportStepUpBlocked(error: unknown): boolean {
   if (!isStepUpBlocked(error)) return false
   appStore.showError(

@@ -63,7 +63,7 @@
         </div>
       </form>
     </section>
-    <TotpStepUpDialog :controller="stepUp" />
+    <StepUpDialog :controller="stepUp" />
   </main>
 </template>
 
@@ -72,7 +72,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { mcpAPI, type MCPAccessScope, type MCPAuthorization, type MCPConsent } from '@/api/mcp'
-import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
+import StepUpDialog from '@/components/auth/StepUpDialog.vue'
 import { Icon } from '@/components/icons'
 import { isStepUpBlocked, isStepUpCancelled, stepUpFailureKey, useStepUp } from '@/composables/useStepUp'
 import { useAuthStore } from '@/stores/auth'

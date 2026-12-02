@@ -791,7 +791,7 @@ type CORSConfig struct {
 // untrusted request Host or Origin headers.
 type WebAuthnConfig struct {
 	Enabled               bool     `mapstructure:"enabled"`
-	TotpRetirementEnabled bool     `mapstructure:"totp_retirement_enabled"`
+	PasskeySettingsLocked bool     `mapstructure:"totp_retirement_enabled"`
 	RPDisplayName         string   `mapstructure:"rp_display_name"`
 	RPID                  string   `mapstructure:"rp_id"`
 	RPOrigins             []string `mapstructure:"rp_origins"`
@@ -3078,7 +3078,7 @@ func (c *Config) Validate() error {
 		}
 		warnIfInsecureURL("server.frontend_url", c.Server.FrontendURL)
 	}
-	if c.WebAuthn.TotpRetirementEnabled && !c.WebAuthn.Enabled {
+	if c.WebAuthn.PasskeySettingsLocked && !c.WebAuthn.Enabled {
 		return fmt.Errorf("webauthn.totp_retirement_enabled requires webauthn.enabled")
 	}
 	if c.WebAuthn.Enabled {

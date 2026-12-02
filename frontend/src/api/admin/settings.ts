@@ -412,14 +412,12 @@ export interface SystemSettings {
   password_reset_enabled: boolean;
   frontend_url: string;
   invitation_code_enabled: boolean;
-  totp_enabled: boolean; // TOTP 双因素认证
-  totp_encryption_key_configured: boolean; // TOTP 加密密钥是否已配置
   passkey_enabled: boolean;
   passkey_configured: boolean;
   passkey_rp_id: string;
   passkey_rp_origins: string[];
   session_binding_enabled: boolean; // 会话 IP/UA 绑定
-  step_up_enabled: boolean; // 敏感操作 step-up 2FA
+  step_up_enabled: boolean; // 敏感操作 step-up
   audit_log_retention_days: number; // 审计日志保留天数
   login_agreement_enabled: boolean;
   login_agreement_mode: "modal" | "checkbox" | string;
@@ -770,10 +768,9 @@ export interface UpdateSettingsRequest {
   password_reset_enabled?: boolean;
   frontend_url?: string;
   invitation_code_enabled?: boolean;
-  totp_enabled?: boolean; // TOTP 双因素认证
   passkey_enabled?: boolean;
   session_binding_enabled?: boolean; // 会话 IP/UA 绑定
-  step_up_enabled?: boolean; // 敏感操作 step-up 2FA
+  step_up_enabled?: boolean; // 敏感操作 step-up
   audit_log_retention_days?: number; // 审计日志保留天数
   login_agreement_enabled?: boolean;
   login_agreement_mode?: "modal" | "checkbox" | string;

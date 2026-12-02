@@ -274,7 +274,7 @@ docker compose down -v
 |----------|----------|---------|-------------|
 | `POSTGRES_PASSWORD` | **Yes** | - | PostgreSQL password |
 | `JWT_SECRET` | **Recommended** | *(auto-generated)* | JWT secret (fixed for persistent sessions) |
-| `TOTP_ENCRYPTION_KEY` | **Recommended** | *(auto-generated)* | TOTP encryption key (fixed for persistent 2FA) |
+| `TOTP_ENCRYPTION_KEY` | **Recommended** | *(auto-generated)* | Encryption key for stored credentials and backups |
 | `SERVER_PORT` | No | `8080` | Server port |
 | `BIND_HOST` | No | `127.0.0.1` | IPv4 address the host port is published on; `0.0.0.0` exposes it on every interface |
 | `ADMIN_EMAIL` | No | *(auto-generated)* | Admin email (login username) |

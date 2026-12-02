@@ -161,12 +161,12 @@ func ProvideBatchImageHandler(
 
 // ProvideSystemHandler creates admin.SystemHandler with UpdateService.
 // The update endpoint gets its own application-level gate: closed by default,
-// CIDR-allowlisted by TCP peer, and always requiring a TOTP step-up grant.
+// CIDR-allowlisted by TCP peer, and always requiring a session verification grant.
 func ProvideSystemHandler(
 	updateService *service.UpdateService,
 	lockService *service.SystemOperationLockService,
 	cfg *config.Config,
-	totpService *service.TotpService,
+	stepUpService *service.StepUpService,
 	userService *service.UserService,
 ) *admin.SystemHandler {
 	h := admin.NewSystemHandler(updateService, lockService)
@@ -176,7 +176,7 @@ func ProvideSystemHandler(
 			AllowCIDRs:     cfg.Security.AdminSystemUpdate.AllowCIDRs,
 			TrustedProxies: cfg.Server.TrustedProxies,
 		},
-		totpService,
+		stepUpService,
 		userService,
 	))
 	return h
@@ -190,11 +190,11 @@ func ProvideSettingHandler(settingService *service.SettingService, buildInfo Bui
 }
 
 // ProvideAdminSettingHandler creates admin.SettingHandler with notification template APIs.
-func ProvideAdminSettingHandler(settingService *service.SettingService, emailService *service.EmailService, turnstileService *service.TurnstileService, aliyunCaptchaService *service.AliyunCaptchaService, opsService *service.OpsService, paymentConfigService *service.PaymentConfigService, paymentService *service.PaymentService, userAttributeService *service.UserAttributeService, notificationEmailService *service.NotificationEmailService, totpService *service.TotpService, userService *service.UserService) *admin.SettingHandler {
+func ProvideAdminSettingHandler(settingService *service.SettingService, emailService *service.EmailService, turnstileService *service.TurnstileService, aliyunCaptchaService *service.AliyunCaptchaService, opsService *service.OpsService, paymentConfigService *service.PaymentConfigService, paymentService *service.PaymentService, userAttributeService *service.UserAttributeService, notificationEmailService *service.NotificationEmailService, stepUpService *service.StepUpService, userService *service.UserService) *admin.SettingHandler {
 	h := admin.NewSettingHandler(settingService, emailService, turnstileService, opsService, paymentConfigService, paymentService, userAttributeService)
 	h.SetNotificationEmailService(notificationEmailService)
 	h.SetAliyunCaptchaService(aliyunCaptchaService)
-	h.SetStepUpDeps(totpService, userService)
+	h.SetStepUpDeps(stepUpService, userService)
 	return h
 }
 
@@ -214,7 +214,7 @@ func ProvideHandlers(
 	gatewayHandler *GatewayHandler,
 	openaiGatewayHandler *OpenAIGatewayHandler,
 	settingHandler *SettingHandler,
-	totpHandler *TotpHandler,
+	stepUpHandler *StepUpHandler,
 	passkeyHandler *PasskeyHandler,
 	paymentHandler *PaymentHandler,
 	paymentWebhookHandler *PaymentWebhookHandler,
@@ -241,7 +241,7 @@ func ProvideHandlers(
 		Gateway:          gatewayHandler,
 		OpenAIGateway:    openaiGatewayHandler,
 		Setting:          settingHandler,
-		Totp:             totpHandler,
+		StepUp:           stepUpHandler,
 		Passkey:          passkeyHandler,
 		Payment:          paymentHandler,
 		PaymentWebhook:   paymentWebhookHandler,
@@ -267,7 +267,7 @@ var ProviderSet = wire.NewSet(
 	NewChannelMonitorV2Handler,
 	ProvideGatewayHandler,
 	ProvideOpenAIGatewayHandler,
-	NewTotpHandler,
+	NewStepUpHandler,
 	ProvidePasskeyHandler,
 	ProvideSettingHandler,
 	NewPaymentHandler,
