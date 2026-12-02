@@ -235,10 +235,7 @@ type OpenAIUsage struct {
 	ImageOutputTokens           int `json:"image_output_tokens,omitempty"`
 
 	// 上游显式返回了 cache_creation_input_tokens（含显式 0）时为 true：聚合值为权威值。
-	cacheCreationInputTokensPresent     bool
-	cacheCreationInputTokensFromDetails bool
-	promptTotalTokens                   int
-	promptTotalPresent                  bool
+	cacheCreationInputTokensPresent bool
 }
 
 // OpenAIForwardResult represents the result of forwarding
