@@ -12,7 +12,7 @@ import (
 
 const (
 	upstreamRepository      = "Wei-Shaw/sub2api"
-	upstreamBaselineVersion = "v0.2.21"
+	upstreamBaselineVersion = "v0.2.27"
 	upstreamFetchTimeout    = 6 * time.Second
 	upstreamCacheTTL        = 20 * time.Minute
 	upstreamMaxStaleAge     = 24 * time.Hour

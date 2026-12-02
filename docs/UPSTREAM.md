@@ -1,5 +1,11 @@
 # 上游边界与回灌规则
 
+## 当前同步状态
+
+本轮同步基线为 Sub2API `v0.2.27`，提交 `4f41f253f4422753ce7ba16f7ad7ab5d0bdf05e5`。智境后端按 `v0.2.21` 三方基线逐文件合入上游至 `v0.2.27`，保留本地计费、安全、认证、住宅代理和部署扩展。`frontend/` 与 `backend/internal/web/dist/` 保持当前智境版本。
+
+版本检测服务的 `upstreamBaselineVersion` 已更新为 `v0.2.27`，后续稳定发布会在管理台显示为待同步版本。
+
 > 一句话：智境网关是 `Wei-Shaw/sub2api` 的改写版，**一切改动跟随上游**。改上游拥有的文件，PR 描述里必须写清「上游是否同样有该问题、是否需要回灌」。写不出这一句，说明边界没搞清。
 
 ## 一、上游是谁
@@ -18,7 +24,7 @@
 - `AUDIT-20261114.md:118` —「基线：`Wei-Shaw/sub2api` 的 `v0.2.21` = commit `10ba8f9b4`」。
 - 改名是机械的：把上游任一 `.go` 文件的 `github.com/Wei-Shaw/sub2api` 替换成 `github.com/daniei-chen/zhijing-gateway`，与本地同名文件逐字节相同。基线内的 1787 个文件属于这一类，见第三节。
 
-## 二、申报的基线版本
+## 二、上一轮申报的基线版本（历史记录）
 
 **基线 = 上游 tag `v0.2.21` = commit `10ba8f9b4dc2e6023d4a9879ab77b21841babd10`（2026-11-11 09:37:34 +0800）。**
 
@@ -123,7 +129,7 @@ tools/upstream-diff.sh --upstream ~/.capy/work/upstream-sub2api --baseline v0.2.
 |---|---|---|---|
 | （空） | | | 目前没有长期本地补丁；六条安全改动的回灌判定记在各自的 issue 上 |
 
-本次对照 Sub2API `v0.2.26`。上游 [`289791ab`](https://github.com/Wei-Shaw/sub2api/commit/289791ab2b9022846a316facf990a5bf48228898) 的 Anthropic 原生流用量修复已回灌，普通转发和 API Key 透传均保留 `message_start` 中已收到的输出用量，后续累计值照常更新。本地缓存用量和计费规则继续生效。
+上一轮对照 Sub2API `v0.2.26`。上游 [`289791ab`](https://github.com/Wei-Shaw/sub2api/commit/289791ab2b9022846a316facf990a5bf48228898) 的 Anthropic 原生流用量修复已回灌，普通转发和 API Key 透传均保留 `message_start` 中已收到的输出用量，后续累计值照常更新。本地缓存用量和计费规则继续生效。
 
 上游 [`418bcedb`](https://github.com/Wei-Shaw/sub2api/commit/418bcedbbd1538b504c35011f627a628758e987b) 修复第三方首登表单与后端的验证码要求不一致。用户现在始终可取得并提交该流程强制要求的邮件验证码，普通注册页沿用全局设置。
 
@@ -131,7 +137,7 @@ tools/upstream-diff.sh --upstream ~/.capy/work/upstream-sub2api --baseline v0.2.
 
 本轮回灌 Sub2API 的 [Antigravity 小数配额利用率](https://github.com/Wei-Shaw/sub2api/commit/2e8b1ad7f)、[Responses 工具调用不可重试后切换账号](https://github.com/Wei-Shaw/sub2api/commit/1d65de5ca)、[Chat 桥接补齐终止事件](https://github.com/Wei-Shaw/sub2api/commit/60793b1bd) 和 [空工具索引处理](https://github.com/Wei-Shaw/sub2api/commit/122cda989)。接入沿用智境现有页面和 API 调用。同步时保留智境的更新包校验、计费与已发布 SQL 的历史校验。
 
-管理员工作台右上角的徽标自动显示 Sub2API 最新稳定版，发现比 `v0.2.21` 基线更新的发布时会提示。仅当 GitHub 的发布列表足以核实完整区间时才显示稳定发布数量。发布标签 `v0.2.26` 与上游版本号一致，已同步的代码范围以本节记录的基线和回灌项为准。以后整体更新基线时，同步更新 `backend/internal/service/update_upstream.go` 中的 `upstreamBaselineVersion`。在线检查与现有智境更新检查共用 GitHub API 连接及 `update.proxy_url`，有出网限制的部署需允许 `api.github.com`。
+管理员工作台右上角的徽标自动显示 Sub2API 最新稳定版，发现比 `v0.2.21` 基线更新的发布时会提示。仅当 GitHub 的发布列表足以核实完整区间时才显示稳定发布数量。上一轮发布标签 `v0.2.26` 与上游版本号一致。本轮 `v0.2.27` 的同步范围记录在文档开头的当前同步状态中。以后整体更新基线时，同步更新 `backend/internal/service/update_upstream.go` 中的 `upstreamBaselineVersion`。在线检查与现有智境更新检查共用 GitHub API 连接及 `update.proxy_url`，有出网限制的部署需允许 `api.github.com`。
 
 ## 六、差异清单工具
 

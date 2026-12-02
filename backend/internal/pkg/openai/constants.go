@@ -82,17 +82,14 @@ var instructionsGPT52 string
 //go:embed instructions_gpt5_5.txt
 var instructionsGPT55 string
 
-// Source: openai/codex codex-rs/models-manager/models.json at 121f91fd5d9d.
-//
-//go:embed instructions_gpt6_astra.txt
-var instructionsGPT6Astra string
-
-// instructionsGPT56 / instructionsGPT6Sol / instructionsGPT6Luna 三份文件逐字节取自
-// 上游 c5622ce6c（Codex v0.172.0 内置提示词同步），未做任何改动。
-//
 //go:embed instructions_gpt5_6.txt
 var instructionsGPT56 string
 
+//go:embed instructions_gpt6_astra.txt
+var instructionsGPT6Astra string
+
+// instructionsGPT6Sol / instructionsGPT6Luna are official Codex prompts synced from openai/codex.
+//
 //go:embed instructions_gpt6_sol.txt
 var instructionsGPT6Sol string
 
@@ -107,15 +104,11 @@ var CodexGPT62SolMetadata []byte
 //go:embed codex_gpt62_astra.json
 var CodexGPT62AstraMetadata []byte
 
-// CodexGPT61SolMetadata is the complete official descriptor from openai/codex
-// b1e72963c3b71a9265a551e54beff078384efed9, codex-rs/models-manager/models.json.
+// CodexGPT61SolMetadata is the complete official descriptor from openai/codex.
 //
 //go:embed codex_gpt61_sol.json
 var CodexGPT61SolMetadata []byte
 
-// CodexGPT61TerraMetadata is the complete official descriptor from openai/codex
-// 126a0ee92ed2c5e73cd8a8f7e37563e8527552d7, codex-rs/models-manager/models.json.
-//
 //go:embed codex_gpt61_terra.json
 var CodexGPT61TerraMetadata []byte
 

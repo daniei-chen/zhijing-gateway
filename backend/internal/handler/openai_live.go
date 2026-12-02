@@ -113,9 +113,19 @@ func (h *OpenAIGatewayHandler) Live(c *gin.Context) {
 	defer reservation.ReleaseFunc()
 
 	identity := liveCallIdentity(c, apiKey, subject.UserID, subscription)
-	ctx := service.WithLiveUserReservation(c.Request.Context(), reservation.RequestID)
-	created, err := h.gatewayService.CreateLiveCall(ctx, request, identity, subject.Concurrency)
+	liveCtx := service.WithAccountModerationHook(service.WithLiveUserReservation(c.Request.Context(), reservation.RequestID), func(accountID int64) error {
+		if d := checkSelectedAccountModeration(c, accountID); d != nil && !d.AllowNextStage {
+			return &accountModerationBlockedError{decision: d}
+		}
+		return nil
+	})
+	created, err := h.gatewayService.CreateLiveCall(liveCtx, request, identity, subject.Concurrency)
 	if err != nil {
+		var modBlocked *accountModerationBlockedError
+		if errors.As(err, &modBlocked) && modBlocked.decision != nil {
+			h.openAISecurityAuditError(c, modBlocked.decision)
+			return
+		}
 		h.writeLiveCreateError(c, err)
 		return
 	}

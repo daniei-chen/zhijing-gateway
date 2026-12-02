@@ -66,7 +66,8 @@ func TestOpenAIGroupForcedServiceTierSkipsWhenNoTierAdvertised(t *testing.T) {
 	require.Empty(t, openAIGroupForcedServiceTier(ctx, account, "gpt-6.1-sol"))
 }
 
-// Accounts without a synced catalog keep the pre-guard behaviour exactly.
+// Accounts without a synced catalog keep the pre-guard behaviour for known
+// models, while an empty model remains unresolved and keeps the client value.
 func TestOpenAIGroupForcedServiceTierKeepsLegacyBehaviourWithoutCatalog(t *testing.T) {
 	ctx := openAITierGuardContext(false, true)
 
@@ -79,7 +80,7 @@ func TestOpenAIGroupForcedServiceTierKeepsLegacyBehaviourWithoutCatalog(t *testi
 		openAIGroupForcedServiceTier(ctx, unknownModel, "gpt-6-astra"),
 		"a model absent from the catalog is unknown, not unsupported")
 
-	require.Equal(t, OpenAIFastTierUltrafast,
+	require.Empty(t,
 		openAIGroupForcedServiceTier(ctx, unknownModel, ""),
 		"an empty model cannot be resolved, so the guard must not intervene")
 }
