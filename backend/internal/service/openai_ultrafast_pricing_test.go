@@ -75,10 +75,9 @@ func TestUltrafastMultiplierGPT61SolChargesSixTimesStandard(t *testing.T) {
 	assertUltrafastCost(t, "gpt-6.1-sol Ultra Fast", standard, ultrafast, 6.0)
 }
 
-// TestUltrafastMultiplierForGPT62DoesNotAdoptUpstreamPromo 是一条**防回归**用例：
-// 上游对 gpt-6.2 族在 2027-03-01T08:00:00Z 之前给 3x，我们**不跟**——促销窗内也是 6x。
-// 谁把上游那条例外抄回来，这条就红。别把它「修正」成 3x。
-func TestUltrafastMultiplierForGPT62DoesNotAdoptUpstreamPromo(t *testing.T) {
+// TestUltrafastMultiplierForGPT62FollowsUpstreamPromo verifies the v0.2.27
+// request-time price window for the gpt-6.2 family.
+func TestUltrafastMultiplierForGPT62FollowsUpstreamPromo(t *testing.T) {
 	svc := newUltrafastTestBilling(t)
 	tokens := ultrafastTestTokens()
 
@@ -87,7 +86,10 @@ func TestUltrafastMultiplierForGPT62DoesNotAdoptUpstreamPromo(t *testing.T) {
 		require.InDeltaf(t, 12.0, standard.TotalCost, 1e-9, "%s 标准价基线（USD）应为 $12", model)
 
 		ultrafast := ultrafastTokenCost(t, svc, model, OpenAIFastTierUltrafast, tokens, ultrafastTestInstant)
-		assertUltrafastCost(t, model+" Ultra Fast（上游促销窗内，不跟 3x）", standard, ultrafast, 6.0)
+		assertUltrafastCost(t, model+" Ultra Fast（上游促销窗内）", standard, ultrafast, 3.0)
+
+		afterPromo := ultrafastTokenCost(t, svc, model, OpenAIFastTierUltrafast, tokens, time.Date(2027, 3, 1, 8, 0, 0, 0, time.UTC))
+		assertUltrafastCost(t, model+" Ultra Fast（促销结束后）", standard, afterPromo, 6.0)
 	}
 }
 
@@ -110,7 +112,7 @@ func TestPriorityAndFastMultipliersUnaffected(t *testing.T) {
 	require.InDelta(t, 2.0, serviceTierCostMultiplier("priority"), 1e-12)
 	require.InDelta(t, 2.0, serviceTierCostMultiplier("fast"), 1e-12)
 	require.InDelta(t, 2.0, serviceTierCostMultiplier(" Priority "), 1e-12)
-	require.InDelta(t, 6.0, serviceTierCostMultiplier("ultrafast"), 1e-12)
+	require.InDelta(t, 2.0, serviceTierCostMultiplier("ultrafast"), 1e-12)
 	require.InDelta(t, 0.5, serviceTierCostMultiplier("flex"), 1e-12)
 	require.InDelta(t, 1.0, serviceTierCostMultiplier(""), 1e-12)
 

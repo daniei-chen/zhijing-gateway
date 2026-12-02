@@ -31,7 +31,7 @@ func TestUpstreamUpdateChecksOfficialStableReleaseAndCountsCompleteHistory(t *te
 			deadline, ok := ctx.Deadline()
 			require.True(t, ok)
 			require.LessOrEqual(t, time.Until(deadline), upstreamFetchTimeout)
-			return &GitHubRelease{TagName: "v0.2.26", HTMLURL: "https://example.invalid/"}, nil
+			return &GitHubRelease{TagName: "v0.2.30", HTMLURL: "https://example.invalid/"}, nil
 		},
 		page: func(_ context.Context, repo string, perPage, page int) ([]*GitHubRelease, bool, error) {
 			require.Equal(t, "Wei-Shaw/sub2api", repo)
@@ -39,18 +39,18 @@ func TestUpstreamUpdateChecksOfficialStableReleaseAndCountsCompleteHistory(t *te
 			if page == 1 {
 				return []*GitHubRelease{
 					{TagName: "v0.2.30"},
-					{TagName: "v0.2.26"},
+					{TagName: "v0.2.29"},
 					{TagName: "v0.2.25", Draft: true},
 					{TagName: "v0.2.24", Prerelease: true},
 					{TagName: "v0.2.23-beta"},
 					{TagName: "v0.2.22+linux"},
-					{TagName: "v0.2.21"},
+					{TagName: "v0.2.27"},
 				}, true, nil
 			}
 			require.Equal(t, 2, page)
 			return []*GitHubRelease{
+				{TagName: "v0.2.28"},
 				{TagName: "v0.2.23"},
-				{TagName: "0.2.22"},
 				{TagName: "v0.2.20"},
 				nil,
 			}, false, nil
@@ -58,10 +58,10 @@ func TestUpstreamUpdateChecksOfficialStableReleaseAndCountsCompleteHistory(t *te
 	}
 
 	got := NewUpstreamUpdateService(client).Check(context.Background(), false)
-	require.Equal(t, "v0.2.21", got.BaselineVersion)
-	require.Equal(t, "v0.2.26", got.LatestVersion)
+	require.Equal(t, "v0.2.27", got.BaselineVersion)
+	require.Equal(t, "v0.2.30", got.LatestVersion)
 	require.Equal(t, "behind", got.Status)
-	require.Equal(t, "https://github.com/Wei-Shaw/sub2api/releases/tag/v0.2.26", got.HTMLURL)
+	require.Equal(t, "https://github.com/Wei-Shaw/sub2api/releases/tag/v0.2.30", got.HTMLURL)
 	require.NotNil(t, got.ReleaseGap)
 	require.Equal(t, 3, *got.ReleaseGap)
 	require.False(t, got.Stale)
@@ -75,16 +75,16 @@ func TestUpstreamUpdateWithholdsUnverifiedGap(t *testing.T) {
 		err      error
 		calls    int
 	}{
-		{name: "baseline absent", releases: []*GitHubRelease{{TagName: "v0.2.26"}}, calls: 1},
-		{name: "latest absent", releases: []*GitHubRelease{{TagName: "v0.2.21"}, {TagName: "v0.2.26", Draft: true}}, calls: 1},
+		{name: "baseline absent", releases: []*GitHubRelease{{TagName: "v0.2.30"}}, calls: 1},
+		{name: "latest absent", releases: []*GitHubRelease{{TagName: "v0.2.27"}, {TagName: "v0.2.30", Draft: true}}, calls: 1},
 		{name: "list unavailable", err: errors.New("api returned 429"), calls: 1},
-		{name: "page budget exhausted", releases: []*GitHubRelease{{TagName: "v0.2.21"}, {TagName: "v0.2.26"}}, hasNext: true, calls: upstreamMaxReleasePages},
+		{name: "page budget exhausted", releases: []*GitHubRelease{{TagName: "v0.2.27"}, {TagName: "v0.2.30"}}, hasNext: true, calls: upstreamMaxReleasePages},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
 			client := upstreamClientStub{
 				latest: func(context.Context, string) (*GitHubRelease, error) {
-					return &GitHubRelease{TagName: "v0.2.26"}, nil
+					return &GitHubRelease{TagName: "v0.2.30"}, nil
 				},
 				page: func(context.Context, string, int, int) ([]*GitHubRelease, bool, error) {
 					calls++
@@ -94,7 +94,7 @@ func TestUpstreamUpdateWithholdsUnverifiedGap(t *testing.T) {
 			got := NewUpstreamUpdateService(client).Check(context.Background(), false)
 			require.Equal(t, tc.calls, calls)
 			require.Equal(t, "behind", got.Status)
-			require.Equal(t, "v0.2.26", got.LatestVersion)
+			require.Equal(t, "v0.2.30", got.LatestVersion)
 			require.Nil(t, got.ReleaseGap)
 		})
 	}
@@ -107,10 +107,10 @@ func TestUpstreamUpdateDoesNotUseDraftsOrNonReleaseTags(t *testing.T) {
 		status string
 	}{
 		{name: "baseline ahead", latest: &GitHubRelease{TagName: "v0.2.9"}, status: "baseline_ahead"},
-		{name: "aligned", latest: &GitHubRelease{TagName: "v0.2.21"}, status: "aligned"},
-		{name: "draft", latest: &GitHubRelease{TagName: "v0.2.26", Draft: true}, status: "unavailable"},
-		{name: "prerelease", latest: &GitHubRelease{TagName: "v0.2.26", Prerelease: true}, status: "unavailable"},
-		{name: "beta tag", latest: &GitHubRelease{TagName: "v0.2.26-beta"}, status: "unavailable"},
+		{name: "aligned", latest: &GitHubRelease{TagName: "v0.2.27"}, status: "aligned"},
+		{name: "draft", latest: &GitHubRelease{TagName: "v0.2.30", Draft: true}, status: "unavailable"},
+		{name: "prerelease", latest: &GitHubRelease{TagName: "v0.2.30", Prerelease: true}, status: "unavailable"},
+		{name: "beta tag", latest: &GitHubRelease{TagName: "v0.2.30-beta"}, status: "unavailable"},
 		{name: "nonrelease", latest: &GitHubRelease{TagName: "latest"}, status: "unavailable"},
 		{name: "short version", latest: &GitHubRelease{TagName: "v0.3"}, status: "unavailable"},
 		{name: "no release", status: "unavailable"},
@@ -120,7 +120,7 @@ func TestUpstreamUpdateDoesNotUseDraftsOrNonReleaseTags(t *testing.T) {
 				return tc.latest, nil
 			}}
 			got := NewUpstreamUpdateService(client).Check(context.Background(), false)
-			require.Equal(t, "v0.2.21", got.BaselineVersion)
+			require.Equal(t, "v0.2.27", got.BaselineVersion)
 			require.Equal(t, tc.status, got.Status)
 			if tc.status == "aligned" {
 				require.NotNil(t, got.ReleaseGap)
@@ -141,7 +141,7 @@ func TestUpstreamUpdateCachesWithBoundedStaleFallbackAndRetryDelay(t *testing.T)
 	ctx := context.Background()
 	now := time.Unix(1000, 0)
 	calls := 0
-	release := &GitHubRelease{TagName: "v0.2.21"}
+	release := &GitHubRelease{TagName: "v0.2.27"}
 	var fetchErr error
 	svc := NewUpstreamUpdateService(upstreamClientStub{
 		latest: func(context.Context, string) (*GitHubRelease, error) {
@@ -195,7 +195,7 @@ func TestUpstreamUpdateBacksOffWhenOnlyPagingFails(t *testing.T) {
 	pageCalls := 0
 	svc := NewUpstreamUpdateService(upstreamClientStub{
 		latest: func(context.Context, string) (*GitHubRelease, error) {
-			return &GitHubRelease{TagName: "v0.2.26"}, nil
+			return &GitHubRelease{TagName: "v0.2.30"}, nil
 		},
 		page: func(context.Context, string, int, int) ([]*GitHubRelease, bool, error) {
 			pageCalls++
@@ -244,7 +244,7 @@ func TestUpstreamUpdateCoalescesConcurrentForcedChecks(t *testing.T) {
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			case <-unblock:
-				return &GitHubRelease{TagName: "v0.2.21"}, nil
+				return &GitHubRelease{TagName: "v0.2.27"}, nil
 			}
 		},
 	}

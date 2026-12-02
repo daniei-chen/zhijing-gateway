@@ -109,7 +109,7 @@ func TestNativeAnthropicRouteCarriesCacheCreationSplit(t *testing.T) {
 
 // assertNativeCacheRecordUsage 走 RecordUsage，断言上面映射出来的缓存创建三桶
 // 真的进了 usage_log：接线里任何一环丢掉，这里就红。
-func assertNativeCacheRecordUsage(t *testing.T, result *OpenAIForwardResult, account *Account, uncachedInput int) {
+func assertNativeCacheRecordUsage(t *testing.T, result *OpenAIForwardResult, account *Account, uncachedInput int, expectedCacheCosts ...float64) {
 	t.Helper()
 	usageRepo := &openAIRecordUsageLogRepoStub{inserted: true}
 	billingRepo := &openAIRecordUsageBillingRepoStub{}
@@ -131,4 +131,14 @@ func assertNativeCacheRecordUsage(t *testing.T, result *OpenAIForwardResult, acc
 	require.Equal(t, result.Usage.CacheCreationInputTokens, usageRepo.lastLog.CacheCreationTokens)
 	require.Equal(t, result.Usage.CacheCreation5mTokens, usageRepo.lastLog.CacheCreation5mTokens)
 	require.Equal(t, result.Usage.CacheCreation1hTokens, usageRepo.lastLog.CacheCreation1hTokens)
+	if len(expectedCacheCosts) > 0 {
+		cacheCost := expectedCacheCosts[0]
+		require.InDelta(t, cacheCost, usageRepo.lastLog.CacheCreationCost, 1e-12)
+		totalCost := float64(uncachedInput)*0.001 + float64(result.Usage.OutputTokens)*0.002 +
+			float64(result.Usage.CacheReadInputTokens)*0.0001 + cacheCost
+		require.InDelta(t, totalCost, usageRepo.lastLog.TotalCost, 1e-12)
+		require.InDelta(t, totalCost*0.5, usageRepo.lastLog.ActualCost, 1e-12)
+		require.NotNil(t, billingRepo.lastCmd)
+		require.InDelta(t, totalCost*0.5, billingRepo.lastCmd.BalanceCost, 1e-12)
+	}
 }

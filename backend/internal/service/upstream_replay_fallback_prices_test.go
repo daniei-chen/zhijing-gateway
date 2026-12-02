@@ -100,7 +100,7 @@ func TestFallbackPricing_Qwen3Reranker(t *testing.T) {
 
 // 生产症状：/v1/rerank 用量只回传输入 token，无兜底价时按 pricing_missing_record_zero_cost
 // 记 0 成本。补价后该路径必须算出 $0.04/MTok 的真实成本。
-func TestCalculateOpenAIRecordUsageCost_Qwen3RerankerFallback(t *testing.T) {
+func TestCalculateOpenAIRecordUsageCost_Qwen3RerankerFallbackFromReplayPricing(t *testing.T) {
 	svc := &OpenAIGatewayService{billingService: newTestBillingService()}
 	apiKey := &APIKey{Group: &Group{ID: 1, Platform: PlatformOpenAI}}
 	result := &OpenAIForwardResult{Model: "Qwen/Qwen3-Reranker-8B"}
