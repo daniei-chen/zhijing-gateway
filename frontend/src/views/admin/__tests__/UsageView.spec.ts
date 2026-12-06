@@ -78,10 +78,12 @@ vi.mock('@/api/admin/usage', () => ({
 vi.mock('file-saver', () => ({ saveAs }))
 
 vi.mock('exceljs', () => ({
-	Workbook: vi.fn(() => ({
-		addWorksheet: workbookAddWorksheet,
-		xlsx: { writeBuffer },
-	})),
+	Workbook: vi.fn(function () {
+		return {
+			addWorksheet: workbookAddWorksheet,
+			xlsx: { writeBuffer },
+		}
+	}),
 }))
 
 vi.mock('@/api/admin/ops', () => ({
