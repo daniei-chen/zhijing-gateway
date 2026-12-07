@@ -135,6 +135,17 @@ deploy/zhijing/verify-sensitive-endpoints.sh --base-url https://<host>
 
    用管理员登录工作台，打开版本菜单并刷新，核对当前版本、智境正式发布和上游基线。后续有更新的智境正式镜像时，确认目标、完成二次验证，等待宿主机任务给出结果。
 
-   静态发布脚本会先核对构建产物中的 DOMPurify 和 Vue I18n 版本，拒绝含有已知旧依赖的构建。也可以单独执行 `python3 deploy/zhijing/verify-workbench-dependencies.py "$workbench_dist"` 检查待发布目录。含有单独字体、品牌样式与会话脚本的定制工作台应从对应源码构建，按现有静态交付流程保留定制资源。Docker 镜像更新后，公网静态工作台仍需独立发布。
+   静态发布脚本会先核对构建产物中的 DOMPurify 和 Vue I18n 版本，拒绝含有已知旧依赖的构建。也可以单独执行 `python3 deploy/zhijing/verify-workbench-dependencies.py "$workbench_dist"` 检查待发布目录。定制工作台从对应源码构建时应保留字体、品牌样式与会话脚本。符合下述摘要基线的现有产物也可以使用兼容构建流程。Docker 镜像更新后，公网静态工作台仍需独立发布。
+
+   v0.2.29 为现有定制工作台提供兼容安全构建。基线目录应来自经核验的现有工作台快照，包含 `index.html`、`logo.svg` 和 `app-assets/`。构建器核对原运行库摘要，复用既有 Vue 运行时，从锁定依赖重建 DOMPurify 和 Vue I18n，并输出独立版本的资源目录。CSS、字体及会话恢复脚本保留原始字节。输入快照和输出目录应分别保存。
+
+   ```sh
+   pnpm --dir frontend install --frozen-lockfile
+   node deploy/zhijing/build-workbench-security.mjs "$baseline" "$workbench_dist" v0.2.29
+   python3 deploy/zhijing/verify-workbench-dependencies.py "$workbench_dist"
+   sudo env DIST="$workbench_dist" PUBLIC_HOST="$PUBLIC_HOST" deploy/zhijing/deploy-workbench-static.sh
+   ```
+
+   `workbench-manifest.json` 记录依赖版本及输入、输出文件的 SHA-256。发布工作台附件时同时提供该清单、输入快照和校验和，便于复现。静态脚本在入口切换前复制完整新目录，验证失败恢复旧入口。旧资源支持已打开页面继续加载。
 
 宿主机日志可用 `journalctl -u zhijing-docker-upgrade.service` 查看。若控制台显示回退未能通过验证，先排查源站 Nginx 和旧容器，再重启执行端恢复待处理快照。控制台会在确认恢复后重新接受升级。
