@@ -63,22 +63,19 @@ func appendUpstreamRetryAfterField(fields []zap.Field, failoverErr *service.Upst
 }
 
 func sameAccountRetryDelayFor(failoverErr *service.UpstreamFailoverError, retryCount int) time.Duration {
+	delay := sameAccountRetryDelay
 	if failoverErr == nil {
-		return sameAccountRetryDelay
+		return delay
 	}
 	if failoverErr.SameAccountRetryDelay > 0 {
-		return failoverErr.SameAccountRetryDelay
-	}
-	if !failoverErr.RequestScopedTransient || retryCount <= 1 {
-		return sameAccountRetryDelay
-	}
-
-	delay := sameAccountRetryDelay
-	for i := 1; i < retryCount; i++ {
-		if delay >= maxRequestScopedRetryDelay/2 {
-			return maxRequestScopedRetryDelay
+		delay = failoverErr.SameAccountRetryDelay
+	} else if failoverErr.RequestScopedTransient {
+		for i := 1; i < retryCount && delay < maxRequestScopedRetryDelay; i++ {
+			delay = min(delay*2, maxRequestScopedRetryDelay)
 		}
-		delay *= 2
+	}
+	if !failoverErr.SameAccountRetryDeadline.IsZero() {
+		delay = max(0, min(delay, time.Until(failoverErr.SameAccountRetryDeadline)))
 	}
 	return delay
 }
@@ -275,7 +272,14 @@ func (s *FailoverState) HandleFailoverError(
 		if !sleepWithContext(ctx, retryDelay) {
 			return FailoverCanceled
 		}
-		return FailoverContinue
+		if sameAccountRetryDeadlineAllows(failoverErr) {
+			return FailoverContinue
+		}
+		// The window can expire during backoff. Apply the ordinary switch
+		// path, including bound-session cache billing, instead of retrying.
+		if needForceCacheBilling(s.hasBoundSession, failoverErr, false) {
+			s.ForceCacheBilling = true
+		}
 	}
 
 	// 同账号重试用尽，执行临时封禁
