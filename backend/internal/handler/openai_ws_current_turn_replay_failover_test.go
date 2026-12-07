@@ -63,7 +63,17 @@ func (u *wsReplayFailoverUpstream) DoWithTLS(req *http.Request, proxyURL string,
 	return u.Do(req, proxyURL, accountID, accountConcurrency)
 }
 
-func TestOpenAIResponsesWebSocket_CurrentTurnReplayAfterContinuationIsNotRejected(t *testing.T) {
+func TestOpenAIResponsesWebSocket_CurrentTurnReplayAfterContinuation(t *testing.T) {
+	t.Run("complete connection history can fail over", func(t *testing.T) {
+		testOpenAIResponsesWebSocketCurrentTurnReplay(t, false)
+	})
+	t.Run("native continuation cannot replay incomplete history", func(t *testing.T) {
+		testOpenAIResponsesWebSocketCurrentTurnReplay(t, true)
+	})
+}
+
+func testOpenAIResponsesWebSocketCurrentTurnReplay(t *testing.T, resumeFromPreviousConnection bool) {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	upstream := &wsReplayFailoverUpstream{calls: map[int64]int{}, bodies: map[int64][][]byte{}}
 
@@ -178,19 +188,30 @@ func TestOpenAIResponsesWebSocket_CurrentTurnReplayAfterContinuationIsNotRejecte
 	msg, err := readUntilTerminal(c1)
 	require.NoError(t, err)
 	require.Equal(t, "resp_f1_seed", gjson.GetBytes(msg, "response.id").String(), string(msg))
-	require.NoError(t, c1.Close(coderws.StatusNormalClosure, "done"))
-
-	// Continuation connection: first frame continues resp_f1_seed (sticky hit 9921).
-	c2 := dial()
+	c2 := c1
+	if resumeFromPreviousConnection {
+		require.NoError(t, c1.Close(coderws.StatusNormalClosure, "done"))
+		c2 = dial()
+	}
 	defer func() { _ = c2.CloseNow() }()
 	write(c2, `{"type":"response.create","model":"gpt-5.1","previous_response_id":"resp_f1_seed","input":[{"type":"message","role":"user","content":"turn1"}]}`)
 	msg, err = readUntilTerminal(c2)
 	require.NoError(t, err)
 	require.Equal(t, "resp_f1_turn1", gjson.GetBytes(msg, "response.id").String(), string(msg))
 
-	// Turn 2 fails on 9921 with 429 -> current-turn failover replay on 9922.
+	// Replay is safe only if this connection retained the entire seed history.
 	write(c2, `{"type":"response.create","model":"gpt-5.1","previous_response_id":"resp_f1_turn1","input":[{"type":"message","role":"user","content":"turn2"}]}`)
 	msg, err = readUntilTerminal(c2)
+	if resumeFromPreviousConnection {
+		require.Error(t, err)
+		require.Equal(t, coderws.StatusTryAgainLater, coderws.CloseStatus(err))
+		upstream.mu.Lock()
+		defer upstream.mu.Unlock()
+		require.Empty(t, upstream.bodies[9922], "partial native history must not be sent to a replacement account")
+		require.Len(t, upstream.bodies[9921], 3)
+		require.Equal(t, "resp_f1_turn1", gjson.GetBytes(upstream.bodies[9921][2], "previous_response_id").String())
+		return
+	}
 	require.NoError(t, err, "connection closed instead of replaying on replacement account")
 	require.Equal(t, "response.completed", gjson.GetBytes(msg, "type").String(), string(msg))
 	require.Equal(t, "resp_f1_replayed", gjson.GetBytes(msg, "response.id").String())
@@ -199,4 +220,11 @@ func TestOpenAIResponsesWebSocket_CurrentTurnReplayAfterContinuationIsNotRejecte
 	defer upstream.mu.Unlock()
 	require.Len(t, upstream.bodies[9922], 1)
 	require.False(t, gjson.GetBytes(upstream.bodies[9922][0], "previous_response_id").Exists())
+	input := gjson.GetBytes(upstream.bodies[9922][0], "input").Array()
+	require.Len(t, input, 5, "replacement account must receive every input and output in the conversation")
+	require.Equal(t, "seed", input[0].Get("content").String())
+	require.Equal(t, "ok-resp_f1_seed", input[1].Get("content.0.text").String())
+	require.Equal(t, "turn1", input[2].Get("content").String())
+	require.Equal(t, "ok-resp_f1_turn1", input[3].Get("content.0.text").String())
+	require.Equal(t, "turn2", input[4].Get("content").String())
 }
