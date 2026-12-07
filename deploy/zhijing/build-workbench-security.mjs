@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { mkdir, readFile, readdir, writeFile, copyFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const requireFrontend = createRequire(join(repository, 'frontend/package.json'))
@@ -210,9 +210,6 @@ export async function buildWorkbench({ baseline, output, release, profile }) {
   await writeFile(join(destination, 'vendor-dompurify-secure.js'), vendors['vendor-dompurify-secure.js'])
   const newIndex = index.replaceAll('/app-assets/', prefix)
   await writeFile(join(output, 'index.html'), newIndex)
-  try { await copyFile(join(baseline, 'logo.svg'), join(output, 'logo.svg')) } catch (error) {
-    if (error.code !== 'ENOENT') throw error
-  }
   manifest.index_sha256 = sha256(newIndex)
   manifest.dompurify_sha256 = sha256(vendors['vendor-dompurify-secure.js'])
   await writeFile(join(output, 'workbench-manifest.json'), JSON.stringify(manifest, null, 2) + '\n')

@@ -137,7 +137,7 @@ deploy/zhijing/verify-sensitive-endpoints.sh --base-url https://<host>
 
    静态发布脚本会先核对构建产物中的 DOMPurify 和 Vue I18n 版本，拒绝含有已知旧依赖的构建。也可以单独执行 `python3 deploy/zhijing/verify-workbench-dependencies.py "$workbench_dist"` 检查待发布目录。定制工作台从对应源码构建时应保留字体、品牌样式与会话脚本。符合下述摘要基线的现有产物也可以使用兼容构建流程。Docker 镜像更新后，公网静态工作台仍需独立发布。
 
-   v0.2.29 为现有定制工作台提供兼容安全构建。基线目录应来自经核验的现有工作台快照，包含 `index.html`、`logo.svg` 和 `app-assets/`。构建器核对原运行库摘要，复用既有 Vue 运行时，从锁定依赖重建 DOMPurify 和 Vue I18n，并输出独立版本的资源目录。CSS、字体及会话恢复脚本保留原始字节。输入快照和输出目录应分别保存。
+   v0.2.29 为现有定制工作台提供兼容安全构建。基线目录应来自经核验的现有工作台快照，包含 `index.html` 和 `app-assets/`。构建器核对原运行库摘要，复用既有 Vue 运行时，从锁定依赖重建 DOMPurify 和 Vue I18n，并输出独立版本的资源目录。CSS、字体及会话恢复脚本保留原始字节，Logo 等资源随版本目录交付。输入快照和输出目录应分别保存。
 
    ```sh
    pnpm --dir frontend install --frozen-lockfile

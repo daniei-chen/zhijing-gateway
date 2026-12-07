@@ -46,9 +46,11 @@ async function fixture() {
     'unused-vulnerable.js': '/*! DOMPurify 2.0.0 */',
     'site.css': 'body {font-family: ExistingFont; color: #102030}',
     'session-heal.js': 'window.existingSessionRecovery = true;',
+    'logo.svg': '<svg><title>Existing asset logo</title></svg>',
     'fonts/existing.woff2': Buffer.from([0, 5, 9, 255]),
   }
   await writeFile(join(baseline, 'index.html'), index)
+  await writeFile(join(baseline, 'logo.svg'), '<svg><title>Different root logo</title></svg>')
   for (const [name, source] of Object.entries(files)) await writeFile(join(baseline, 'app-assets', name), source)
   profile.hashes = Object.fromEntries([profile.vue, profile.i18n, profile.misc].map((name) => [name, digest(files[name])]))
   return { baseline, output, profile, files, index }
@@ -61,7 +63,7 @@ describe('custom workbench security delivery', () => {
     const assets = join(item.output, 'app-assets/releases/test-release')
     expect(manifest.versions).toEqual({ dompurify: '3.5.1', 'vue-i18n': '11.4.25' })
     expect(await readFile(join(item.output, 'index.html'), 'utf8')).toBe(item.index.replaceAll('/app-assets/', '/app-assets/releases/test-release/'))
-    for (const name of ['site.css', 'session-heal.js', 'fonts/existing.woff2', 'settings.js', 'vendor-vue.js']) {
+    for (const name of ['site.css', 'session-heal.js', 'fonts/existing.woff2', 'settings.js', 'vendor-vue.js', 'logo.svg']) {
       expect(await readFile(join(assets, name))).toEqual(Buffer.from(item.files[name]))
       expect(manifest.files[name].before).toBe(manifest.files[name].after)
     }
@@ -71,6 +73,7 @@ describe('custom workbench security delivery', () => {
     expect(await readFile(join(assets, 'vendor-misc.js'), 'utf8')).toContain('export const existing = value => value + 1;')
     expect(await readFile(join(assets, 'vendor-misc.js'), 'utf8')).not.toContain('3.4.17')
     await expect(readFile(join(assets, 'unused-vulnerable.js'))).rejects.toThrow()
+    await expect(readFile(join(item.output, 'logo.svg'))).rejects.toThrow()
 
     const { default: createPurifier } = await import(/* @vite-ignore */ pathToFileURL(join(assets, 'vendor-dompurify-secure.js')).href)
     const dom = new JSDOM('')
