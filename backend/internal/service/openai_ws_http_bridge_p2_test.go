@@ -145,8 +145,9 @@ func TestOpenAIWSHTTPBridgeRejectsUnresolvedPreviousResponseID(t *testing.T) {
 			Status:      StatusActive, Schedulable: true, Concurrency: 1,
 		}
 		require.NoError(t, svc.getOpenAIWSStateStore().BindResponseAccount(context.Background(), 0, "resp_bound", account.ID, time.Hour))
+		require.NoError(t, svc.BindOpenAIHTTPResponseOwner(context.Background(), 0, "resp_bound", 71, 42))
 
-		runTurn1 := func(frame string) (int, coderws.StatusCode) {
+		runTurn1 := func(userID int64, frame string) (int, coderws.StatusCode) {
 			wsServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				conn, err := coderws.Accept(w, r, nil)
 				if err != nil {
@@ -161,6 +162,7 @@ func TestOpenAIWSHTTPBridgeRejectsUnresolvedPreviousResponseID(t *testing.T) {
 				}
 				c, _ := gin.CreateTestContext(httptest.NewRecorder())
 				c.Request = r.Clone(r.Context())
+				SetOpenAIHTTPResponseOwner(c, userID, 42)
 				proxyErr := svc.ProxyResponsesWebSocketFromClient(r.Context(), c, conn, account, "sk-test", firstMessage, nil)
 				var closeErr *OpenAIWSClientCloseError
 				if errors.As(proxyErr, &closeErr) {
@@ -188,15 +190,22 @@ func TestOpenAIWSHTTPBridgeRejectsUnresolvedPreviousResponseID(t *testing.T) {
 			return len(upstream.bodies), coderws.StatusNormalClosure
 		}
 
-		posts, status := runTurn1(`{"type":"response.create","model":"gpt-6.1-sol","store":false,"previous_response_id":"resp_bound","input":[{"role":"user","content":"delta"}]}`)
+		posts, status := runTurn1(71, `{"type":"response.create","model":"gpt-6.1-sol","store":false,"previous_response_id":"resp_bound","input":[{"role":"user","content":"delta"}]}`)
 		require.Equal(t, coderws.StatusPolicyViolation, status)
 		require.Zero(t, posts)
 
-		posts, status = runTurn1(`{"type":"response.create","model":"gpt-6.1-sol","previous_response_id":"resp_bound","input":[{"role":"user","content":"delta"}]}`)
+		posts, status = runTurn1(72, `{"type":"response.create","model":"gpt-6.1-sol","previous_response_id":"resp_bound","input":[{"role":"user","content":"delta"}]}`)
+		require.Equal(t, coderws.StatusPolicyViolation, status)
+		require.Zero(t, posts, "another tenant must not resume the bound response")
+
+		posts, status = runTurn1(71, `{"type":"response.create","model":"gpt-6.1-sol","previous_response_id":"resp_bound","input":[{"role":"user","content":"delta"}]}`)
 		require.Equal(t, coderws.StatusNormalClosure, status)
 		require.Equal(t, 2, posts)
 		require.Equal(t, "resp_bound", gjson.GetBytes(upstream.bodies[0], "previous_response_id").String())
 		require.Equal(t, "resp_next", gjson.GetBytes(upstream.bodies[1], "previous_response_id").String())
 		require.Len(t, gjson.GetBytes(upstream.bodies[1], "input").Array(), 1, "native continuation must send only the new delta")
+		owned, err := svc.ValidateOpenAIHTTPResponseOwner(context.Background(), 0, "resp_final", 71, 43)
+		require.NoError(t, err)
+		require.True(t, owned, "a later connection must retain the owner binding for native bridge responses")
 	})
 }

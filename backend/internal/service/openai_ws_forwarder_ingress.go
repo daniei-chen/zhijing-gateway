@@ -707,6 +707,15 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 						boundAccountID, getErr := stateStore.GetResponseAccount(ctx, groupID, parent)
 						return getErr == nil && boundAccountID == account.ID
 					}()))
+			if turn == 1 && nativeContinuation {
+				// A provider response belongs to its downstream tenant as well as
+				// its upstream account. Apply the existing HTTP ownership boundary
+				// before resuming a chain created on a different connection.
+				rawOwner, _ := c.Get(openAIHTTPResponseOwnerContextKey)
+				owner, _ := rawOwner.(openAIHTTPResponseOwner)
+				owned, ownerErr := s.ValidateOpenAIHTTPResponseOwner(ctx, groupID, parent, owner.userID, owner.apiKeyID)
+				nativeContinuation = ownerErr == nil && owned
+			}
 			toolOutputCoverage := AnalyzeToolCallOutputContextCoverageBytes(currentBridgePayload.payloadRaw)
 			needsBridgeReplay := !nativeContinuation && (parent != "" ||
 				(toolOutputCoverage.HasFunctionCallOutput && !toolOutputCoverage.ContextCoversAllCallIDs))
@@ -909,8 +918,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				bridgeLastResponseID = responseID
 			}
 			if responseID != "" && stateStore != nil {
-				ttl := s.openAIWSResponseStickyTTL()
-				logOpenAIWSBindResponseAccountWarn(groupID, account.ID, responseID, stateStore.BindResponseAccount(ctx, groupID, responseID, account.ID, ttl))
+				s.bindHTTPResponseAccount(ctx, c, account, responseID)
 			}
 			nextClientMessage, readErr := readClientMessage()
 			if readErr != nil {
