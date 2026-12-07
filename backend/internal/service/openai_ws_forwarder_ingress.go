@@ -852,6 +852,11 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			if bridgeErr != nil {
 				var failoverErr *UpstreamFailoverError
 				if turn > 1 && errors.As(bridgeErr, &failoverErr) && failoverErr != nil {
+					if nativeContinuation {
+						// The parent history only exists upstream. A delta cannot
+						// become a self-contained retry on another account.
+						return newOpenAIWSCurrentTurnFailoverError(bridgeErr, nil)
+					}
 					retryPayload, retrySafe, retryPayloadErr := buildOpenAIWSCurrentTurnRetryPayload(
 						currentBridgePayload.accountIdentitySourceRaw,
 						turnAccountFailoverInput,

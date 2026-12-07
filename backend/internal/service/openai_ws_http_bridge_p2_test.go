@@ -128,6 +128,11 @@ func TestOpenAIWSHTTPBridgeRejectsUnresolvedPreviousResponseID(t *testing.T) {
 					Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
 					Body:       io.NopCloser(strings.NewReader("data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_final\",\"output\":[]}}\n\n")),
 				},
+				{
+					StatusCode: http.StatusTooManyRequests,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"error":{"type":"rate_limit_error","code":"rate_limit_exceeded","message":"limited"}}`)),
+				},
 			},
 		}
 		cfg := &config.Config{}
@@ -146,6 +151,7 @@ func TestOpenAIWSHTTPBridgeRejectsUnresolvedPreviousResponseID(t *testing.T) {
 		}
 		require.NoError(t, svc.getOpenAIWSStateStore().BindResponseAccount(context.Background(), 0, "resp_bound", account.ID, time.Hour))
 		require.NoError(t, svc.BindOpenAIHTTPResponseOwner(context.Background(), 0, "resp_bound", 71, 42))
+		failoverCh := make(chan error, 1)
 
 		runTurn1 := func(userID int64, frame string) (int, coderws.StatusCode) {
 			wsServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -168,6 +174,10 @@ func TestOpenAIWSHTTPBridgeRejectsUnresolvedPreviousResponseID(t *testing.T) {
 				if errors.As(proxyErr, &closeErr) {
 					_ = conn.Close(closeErr.StatusCode(), closeErr.Reason())
 				}
+				var failoverErr *UpstreamFailoverError
+				if errors.As(proxyErr, &failoverErr) {
+					failoverCh <- proxyErr
+				}
 			}))
 			defer wsServer.Close()
 
@@ -186,6 +196,9 @@ func TestOpenAIWSHTTPBridgeRejectsUnresolvedPreviousResponseID(t *testing.T) {
 			_, event, readErr = client.Read(ctx)
 			require.NoError(t, readErr)
 			require.Equal(t, "resp_final", gjson.GetBytes(event, "response.id").String())
+			require.NoError(t, client.Write(ctx, coderws.MessageText, []byte(`{"type":"response.create","model":"gpt-6.1-sol","previous_response_id":"resp_final","input":[{"role":"user","content":"delta that fails"}]}`)))
+			_, _, readErr = client.Read(ctx)
+			require.Error(t, readErr)
 			_ = client.Close(coderws.StatusNormalClosure, "done")
 			return len(upstream.bodies), coderws.StatusNormalClosure
 		}
@@ -200,12 +213,20 @@ func TestOpenAIWSHTTPBridgeRejectsUnresolvedPreviousResponseID(t *testing.T) {
 
 		posts, status = runTurn1(71, `{"type":"response.create","model":"gpt-6.1-sol","previous_response_id":"resp_bound","input":[{"role":"user","content":"delta"}]}`)
 		require.Equal(t, coderws.StatusNormalClosure, status)
-		require.Equal(t, 2, posts)
+		require.Equal(t, 3, posts)
 		require.Equal(t, "resp_bound", gjson.GetBytes(upstream.bodies[0], "previous_response_id").String())
 		require.Equal(t, "resp_next", gjson.GetBytes(upstream.bodies[1], "previous_response_id").String())
 		require.Len(t, gjson.GetBytes(upstream.bodies[1], "input").Array(), 1, "native continuation must send only the new delta")
 		owned, err := svc.ValidateOpenAIHTTPResponseOwner(context.Background(), 0, "resp_final", 71, 43)
 		require.NoError(t, err)
 		require.True(t, owned, "a later connection must retain the owner binding for native bridge responses")
+		select {
+		case failoverErr := <-failoverCh:
+			retryPayload, currentTurn := OpenAIWSCurrentTurnRetryPayload(failoverErr)
+			require.True(t, currentTurn)
+			require.Empty(t, retryPayload, "an opaque upstream history cannot be replayed as a delta on another account")
+		case <-time.After(time.Second):
+			t.Fatal("native continuation failure did not terminate the turn")
+		}
 	})
 }
