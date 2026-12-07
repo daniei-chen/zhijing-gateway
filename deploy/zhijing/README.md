@@ -135,4 +135,6 @@ deploy/zhijing/verify-sensitive-endpoints.sh --base-url https://<host>
 
    用管理员登录工作台，打开版本菜单并刷新，核对当前版本、智境正式发布和上游基线。后续有更新的智境正式镜像时，确认目标、完成二次验证，等待宿主机任务给出结果。
 
+   静态发布脚本会先核对构建产物中的 DOMPurify 和 Vue I18n 版本，拒绝含有已知旧依赖的构建。也可以单独执行 `python3 deploy/zhijing/verify-workbench-dependencies.py "$workbench_dist"` 检查待发布目录。含有单独字体、品牌样式与会话脚本的定制工作台应从对应源码构建，按现有静态交付流程保留定制资源。Docker 镜像更新后，公网静态工作台仍需独立发布。
+
 宿主机日志可用 `journalctl -u zhijing-docker-upgrade.service` 查看。若控制台显示回退未能通过验证，先排查源站 Nginx 和旧容器，再重启执行端恢复待处理快照。控制台会在确认恢复后重新接受升级。
