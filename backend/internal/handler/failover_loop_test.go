@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/daniei-chen/zhijing-gateway/internal/service"
@@ -105,6 +106,95 @@ func TestSameAccountRetryDeadlineAllows(t *testing.T) {
 	require.False(t, sameAccountRetryDeadlineAllows(&service.UpstreamFailoverError{
 		SameAccountRetryDeadline: time.Now().Add(-time.Second),
 	}))
+}
+
+func TestHandleFailoverError_RetryDeadlineDuringBackoff(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		maxSwitches  int
+		hasSession   bool
+		wantAction   FailoverAction
+		wantSwitches int
+	}{
+		{name: "switch with bound session", maxSwitches: 3, hasSession: true, wantAction: FailoverContinue, wantSwitches: 1},
+		{name: "switch without bound session", maxSwitches: 3, wantAction: FailoverContinue, wantSwitches: 1},
+		{name: "switch budget exhausted", hasSession: true, wantAction: FailoverExhausted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				started := time.Now()
+				failoverErr := &service.UpstreamFailoverError{
+					StatusCode:               http.StatusTooManyRequests,
+					RetryableOnSameAccount:   true,
+					SameAccountRetryDeadline: started.Add(100 * time.Millisecond),
+					SameAccountRetryDelay:    time.Second,
+				}
+				state := NewFailoverState(tc.maxSwitches, tc.hasSession)
+				unscheduler := &mockTempUnscheduler{}
+
+				action := state.HandleFailoverError(context.Background(), unscheduler, 100, service.PlatformOpenAI, maxSameAccountRetries, failoverErr)
+
+				require.Equal(t, tc.wantAction, action)
+				require.Equal(t, 100*time.Millisecond, time.Since(started), "backoff must stop at the retry deadline")
+				require.Equal(t, tc.wantSwitches, state.SwitchCount)
+				require.Contains(t, state.FailedAccountIDs, int64(100), "an expired retry must enter normal failover")
+				require.Equal(t, tc.hasSession, state.ForceCacheBilling)
+				require.Same(t, failoverErr, state.LastFailoverErr)
+				require.Equal(t, []tempUnscheduleCall{{accountID: 100, failoverErr: failoverErr}}, unscheduler.calls)
+			})
+		})
+	}
+}
+
+func TestHandleFailoverError_RetryBeforeDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		started := time.Now()
+		failoverErr := &service.UpstreamFailoverError{
+			RetryableOnSameAccount:   true,
+			SameAccountRetryDeadline: started.Add(time.Second),
+			SameAccountRetryDelay:    100 * time.Millisecond,
+		}
+		state := NewFailoverState(3, true)
+		unscheduler := &mockTempUnscheduler{}
+
+		action := state.HandleFailoverError(context.Background(), unscheduler, 100, service.PlatformOpenAI, maxSameAccountRetries, failoverErr)
+
+		require.Equal(t, FailoverContinue, action)
+		require.Equal(t, 100*time.Millisecond, time.Since(started))
+		require.Zero(t, state.SwitchCount)
+		require.Equal(t, 1, state.SameAccountRetryCount[100])
+		require.Empty(t, state.FailedAccountIDs)
+		require.Empty(t, unscheduler.calls)
+		require.False(t, state.ForceCacheBilling)
+	})
+}
+
+func TestHandleFailoverError_CancelDuringDeadlineBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		started := time.Now()
+		failoverErr := &service.UpstreamFailoverError{
+			RetryableOnSameAccount:   true,
+			SameAccountRetryDeadline: started.Add(100 * time.Millisecond),
+			SameAccountRetryDelay:    time.Second,
+		}
+		state := NewFailoverState(3, true)
+		unscheduler := &mockTempUnscheduler{}
+		go func() {
+			time.Sleep(50 * time.Millisecond)
+			cancel()
+		}()
+
+		action := state.HandleFailoverError(ctx, unscheduler, 100, service.PlatformOpenAI, maxSameAccountRetries, failoverErr)
+
+		require.Equal(t, FailoverCanceled, action)
+		require.Equal(t, 50*time.Millisecond, time.Since(started))
+		require.Zero(t, state.SwitchCount)
+		require.Empty(t, state.FailedAccountIDs)
+		require.Empty(t, unscheduler.calls)
+		require.False(t, state.ForceCacheBilling)
+	})
 }
 
 func TestEffectiveSameAccountRetryLimitHonorsErrorCapAndDisabledAccount(t *testing.T) {

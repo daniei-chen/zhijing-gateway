@@ -1,0 +1,31 @@
+{
+  "description": "Existing custom workbench captured on 2026-12-08. Hashes constrain the vendor compatibility adapter.",
+  "vue": "vendor-vue-0jF9_oP2.js",
+  "i18n": "vendor-i18n-ConsFpsy.js",
+  "misc": "vendor-misc-B0A56u5p.js",
+  "hashes": {
+    "vendor-vue-0jF9_oP2.js": "6d3923899070a58d2e40437a661744b48c6b60f5cd1f2564391e517f744a5dc1",
+    "vendor-i18n-ConsFpsy.js": "13c8d7e9a75bd5617f96658f0f081f36a3ec913f1cd379d6bb2263a5c4a9ad04",
+    "vendor-misc-B0A56u5p.js": "240641116ce190403961253292719280f4e14351ed7fcf0fd6bae9b1e83fdca5"
+  },
+  "purifyExport": "p",
+  "vueExports": {
+    "effectScope": "k",
+    "watch": "w",
+    "isRef": "j",
+    "ref": "a",
+    "shallowRef": "s",
+    "computed": "c",
+    "defineComponent": "d",
+    "getCurrentInstance": "g",
+    "onScopeDispose": "o",
+    "inject": "l",
+    "getCurrentScope": "m",
+    "onMounted": "b",
+    "onUnmounted": "e",
+    "h": "h",
+    "createVNode": "p",
+    "Text": "T",
+    "Fragment": "F"
+  }
+}

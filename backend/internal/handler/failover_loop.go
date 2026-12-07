@@ -63,22 +63,19 @@ func appendUpstreamRetryAfterField(fields []zap.Field, failoverErr *service.Upst
 }
 
 func sameAccountRetryDelayFor(failoverErr *service.UpstreamFailoverError, retryCount int) time.Duration {
+	delay := sameAccountRetryDelay
 	if failoverErr == nil {
-		return sameAccountRetryDelay
+		return delay
 	}
 	if failoverErr.SameAccountRetryDelay > 0 {
-		return failoverErr.SameAccountRetryDelay
-	}
-	if !failoverErr.RequestScopedTransient || retryCount <= 1 {
-		return sameAccountRetryDelay
-	}
-
-	delay := sameAccountRetryDelay
-	for i := 1; i < retryCount; i++ {
-		if delay >= maxRequestScopedRetryDelay/2 {
-			return maxRequestScopedRetryDelay
+		delay = failoverErr.SameAccountRetryDelay
+	} else if failoverErr.RequestScopedTransient {
+		for i := 1; i < retryCount && delay < maxRequestScopedRetryDelay; i++ {
+			delay = min(delay*2, maxRequestScopedRetryDelay)
 		}
-		delay *= 2
+	}
+	if !failoverErr.SameAccountRetryDeadline.IsZero() {
+		delay = max(0, min(delay, time.Until(failoverErr.SameAccountRetryDeadline)))
 	}
 	return delay
 }
@@ -113,6 +110,42 @@ func sameAccountRetryAllowed(failoverErr *service.UpstreamFailoverError, retryCo
 // service-provided same-account retry window has elapsed.
 func sameAccountRetryDeadlineAllows(failoverErr *service.UpstreamFailoverError) bool {
 	return failoverErr == nil || failoverErr.SameAccountRetryDeadline.IsZero() || time.Now().Before(failoverErr.SameAccountRetryDeadline)
+}
+
+// sameAccountRetryDeadlineBound reports whether the retry budget is controlled
+// by a deadline window rather than a count.
+func sameAccountRetryDeadlineBound(failoverErr *service.UpstreamFailoverError) bool {
+	return failoverErr != nil &&
+		failoverErr.SameAccountRetryMax <= 0 &&
+		!failoverErr.SameAccountRetryDeadline.IsZero()
+}
+
+// sameAccountRetryLogLimit reports the count cap that actually applies.
+// Deadline-bound retries use -1 because the time window, not a count, caps them.
+func sameAccountRetryLogLimit(failoverErr *service.UpstreamFailoverError, retryLimit int) int {
+	if sameAccountRetryDeadlineBound(failoverErr) {
+		return -1
+	}
+	if failoverErr == nil || failoverErr.SameAccountRetryMax <= 0 || retryLimit <= 0 {
+		return retryLimit
+	}
+	if failoverErr.SameAccountRetryMax < retryLimit {
+		return failoverErr.SameAccountRetryMax
+	}
+	return retryLimit
+}
+
+// sameAccountRetryBudgetRemaining reports the remaining time for deadline-bound
+// retries. Count-bound retry budgets have no time remaining field.
+func sameAccountRetryBudgetRemaining(failoverErr *service.UpstreamFailoverError) time.Duration {
+	if !sameAccountRetryDeadlineBound(failoverErr) {
+		return 0
+	}
+	remaining := time.Until(failoverErr.SameAccountRetryDeadline)
+	if remaining <= 0 {
+		return 0
+	}
+	return remaining
 }
 
 // effectiveSameAccountRetryLimit applies an error-specific cap without
@@ -231,14 +264,22 @@ func (s *FailoverState) HandleFailoverError(
 			zap.Int64("account_id", accountID),
 			zap.Int("upstream_status", failoverErr.StatusCode),
 			zap.Int("same_account_retry_count", s.SameAccountRetryCount[accountID]),
-			zap.Int("same_account_retry_max", retryLimit),
+			zap.Int("same_account_retry_max", sameAccountRetryLogLimit(failoverErr, retryLimit)),
 			zap.Duration("retry_delay", retryDelay),
+			zap.Duration("retry_budget_remaining", sameAccountRetryBudgetRemaining(failoverErr)),
 		}, failoverErr)
 		logger.FromContext(ctx).Warn("gateway.failover_same_account_retry", retryFields...)
 		if !sleepWithContext(ctx, retryDelay) {
 			return FailoverCanceled
 		}
-		return FailoverContinue
+		if sameAccountRetryDeadlineAllows(failoverErr) {
+			return FailoverContinue
+		}
+		// The window can expire during backoff. Apply the ordinary switch
+		// path, including bound-session cache billing, instead of retrying.
+		if needForceCacheBilling(s.hasBoundSession, failoverErr, false) {
+			s.ForceCacheBilling = true
+		}
 	}
 
 	// 同账号重试用尽，执行临时封禁

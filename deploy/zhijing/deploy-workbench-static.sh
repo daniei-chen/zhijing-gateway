@@ -34,6 +34,9 @@ else
   die "missing built assets directory (expected ${DIST}/assets)"
 fi
 
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+python3 "${script_dir}/verify-workbench-dependencies.py" "$DIST"
+
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 backup="${BACKUP_ROOT}/${stamp}"
 mkdir -p "$backup"

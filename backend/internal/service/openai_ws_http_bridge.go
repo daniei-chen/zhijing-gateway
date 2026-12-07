@@ -252,7 +252,11 @@ func prepareOpenAIWSHTTPBridgeBody(account *Account, payload []byte) ([]byte, er
 	}
 	delete(body, "type")
 	delete(body, "generate")
-	delete(body, "previous_response_id")
+	// Stateful API-key accounts resolve a validated parent upstream. The
+	// ingress removes the parent itself when it reconstructs full local input.
+	if account == nil || !account.IsOpenAIApiKey() || gjson.GetBytes(payload, "store").Type == gjson.False {
+		delete(body, "previous_response_id")
+	}
 	deleteOpenAIResponsesNoneReasoningEffortFromObject(account, body)
 	body["stream"] = true
 	return json.Marshal(body)

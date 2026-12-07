@@ -43,3 +43,5 @@ if [ -z "${ran:-}" ] || [ "$ran" -lt "$min_tests" ]; then
 fi
 
 printf 'workflow guards: ran %d tests (floor %d)\n' "$ran" "$min_tests"
+
+python deploy/tests/workbench_dependencies_test.py
